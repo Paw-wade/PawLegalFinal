@@ -1874,8 +1874,9 @@ router.post(
 
       // Tous les champs sont optionnels - pas de validation obligatoire pour les visiteurs
 
-      // Si l'utilisateur est connecté mais n'a pas fourni d'ID, utiliser l'ID de l'utilisateur connecté
-      if (!finalUserId && req.user && req.user.id) {
+      // Auto-assigner uniquement si c'est un client qui crée son propre dossier
+      // Les admins/superadmins ne sont pas auto-assignés (ils créent pour des clients tiers)
+      if (!finalUserId && req.user && req.user.id && req.user.role === 'client') {
         finalUserId = req.user.id;
         user = await User.findById(finalUserId);
       }
