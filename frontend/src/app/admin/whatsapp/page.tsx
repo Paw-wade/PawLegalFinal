@@ -813,7 +813,8 @@ export default function AdminWhatsAppPage() {
         titre: dossierForm.titre || `Dossier ${dossierForm.clientPrenom} ${dossierForm.clientNom}`.trim(),
         categorie: dossierForm.categorie,
         description: dossierForm.description || undefined,
-      });
+        whatsappConvId: selectedConv?._id,
+      } as any);
       setToast({ message: 'Dossier cree avec succes', type: 'success' });
       setShowDossierModal(false);
     } catch (err: any) {

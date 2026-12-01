@@ -535,7 +535,8 @@ router.post(
         dateEcheance,
         notes,
         assignedTo,
-        rendezVousId
+        rendezVousId,
+        whatsappConvId
       } = req.body;
 
       const normalizedTitre = [titre, req.body?.title, req.body?.nomDossier, req.body?.nom]
@@ -559,7 +560,23 @@ router.post(
         finalUserId = req.user.id;
       }
 
-      if (finalUserId) {
+      // Quand un admin crée un dossier avec un email client, rattacher au compte existant
+      if (!finalUserId && req.user && (req.user.role === 'admin' || req.user.role === 'superadmin') && clientEmail) {
+        const emailOk = typeof clientEmail === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clientEmail.trim());
+        if (emailOk) {
+          try {
+            const existing = await User.findOne({ email: clientEmail.trim().toLowerCase() });
+            if (existing && existing.role === 'client') {
+              user = existing;
+              finalUserId = existing._id;
+            }
+          } catch (e) {
+            console.warn('Recherche compte client par email impossible:', e.message || e);
+          }
+        }
+      }
+
+      if (finalUserId && !user) {
         user = await User.findById(finalUserId);
         if (!user) {
           return res.status(404).json({
@@ -666,6 +683,19 @@ router.post(
       if (assignedTo) {
         dossier.teamMembers = Array.from(new Set([...(dossier.teamMembers || []).map((id) => id.toString()), assignedTo.toString()]));
         await dossier.save();
+      }
+
+      // Lier le dossier à la conversation WhatsApp si l'ID est fourni
+      if (whatsappConvId) {
+        try {
+          const WhatsappConversation = require('../models/WhatsappConversation');
+          await WhatsappConversation.findByIdAndUpdate(
+            whatsappConvId,
+            { $addToSet: { dossierIds: dossier._id } }
+          );
+        } catch (e) {
+          console.warn('Lien dossier-conversation WhatsApp impossible:', e.message || e);
+        }
       }
 
       // Demande publique : prévenir le cabinet (in-app + e-mail) et le demandeur.
