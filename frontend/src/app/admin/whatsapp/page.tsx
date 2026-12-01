@@ -2654,12 +2654,11 @@ export default function AdminWhatsAppPage() {
             </div>
 
             {(() => {
-              const convDossierIds = (selectedConv?.dossierIds || []).map((d: any) => d?._id || d).filter(Boolean);
+              const convLinkedDossiers: any[] = (selectedConv?.dossierIds || []).filter((d: any) => d && d._id);
+              const convDossierIds = convLinkedDossiers.map((d: any) => String(d._id));
               const clientDossiers = dossiers.filter((d: any) => {
                 const uid = typeof d.user === 'object' ? d.user?._id : d.user;
-                const matchesClient = linkClientId && (uid === linkClientId || d.clientId === linkClientId);
-                const linkedToConv = convDossierIds.includes(d._id);
-                return matchesClient || linkedToConv;
+                return linkClientId && (uid === linkClientId || d.clientId === linkClientId);
               });
               const toggleDossier = (id: string) => {
                 setLinkDossierIds((prev) =>
@@ -2738,51 +2737,65 @@ export default function AdminWhatsAppPage() {
                   </div>
 
                   <div>
-                    <label className="text-sm font-medium block mb-1">
-                      Dossiers
-                      {linkClientId && clientDossiers.length > 0 && (
-                        <span className="ml-2 text-xs text-muted-foreground font-normal">
-                          {linkDossierIds.length}/{clientDossiers.length} selectionne{linkDossierIds.length > 1 ? 's' : ''}
-                        </span>
-                      )}
-                    </label>
-                    {!linkClientId ? (
-                      <p className="text-sm text-muted-foreground italic py-2">
-                        Selectionnez un client pour voir ses dossiers.
-                      </p>
-                    ) : clientDossiers.length === 0 ? (
-                      <p className="text-sm text-muted-foreground italic py-2">
-                        Aucun dossier pour ce client.
-                      </p>
-                    ) : (
-                      <div className="border border-input rounded-md divide-y divide-border max-h-48 overflow-y-auto">
-                        {clientDossiers.map((d: any) => {
-                          const checked = linkDossierIds.includes(d._id);
-                          return (
-                            <label
-                              key={d._id}
-                              className="flex items-start gap-3 px-3 py-2.5 cursor-pointer hover:bg-accent/50 transition-colors"
-                            >
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                onChange={() => toggleDossier(d._id)}
-                                className="mt-0.5 h-4 w-4 rounded border-input accent-primary"
-                              />
-                              <div className="flex-1 min-w-0">
-                                <div className="text-sm font-medium truncate">
-                                  {d.titre || d.reference || 'Dossier sans titre'}
-                                </div>
-                                <div className="text-xs text-muted-foreground">
-                                  {d.numero && <span className="mr-2">N&deg; {d.numero}</span>}
-                                  <span>{d.statut}</span>
-                                </div>
-                              </div>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    )}
+                    {(() => {
+                      const extraConvDossiers = convLinkedDossiers.filter(
+                        (d: any) => !clientDossiers.some((cd: any) => String(cd._id) === String(d._id))
+                      );
+                      const allDisplayed = [...clientDossiers, ...extraConvDossiers];
+                      return (
+                        <>
+                          <label className="text-sm font-medium block mb-1">
+                            Dossiers
+                            {allDisplayed.length > 0 && (
+                              <span className="ml-2 text-xs text-muted-foreground font-normal">
+                                {linkDossierIds.length}/{allDisplayed.length} selectionne{linkDossierIds.length > 1 ? 's' : ''}
+                              </span>
+                            )}
+                          </label>
+                          {allDisplayed.length === 0 ? (
+                            <p className="text-sm text-muted-foreground italic py-2">
+                              {linkClientId ? 'Aucun dossier pour ce client.' : 'Selectionnez un client pour voir ses dossiers.'}
+                            </p>
+                          ) : (
+                            <div className="border border-input rounded-md divide-y divide-border max-h-48 overflow-y-auto">
+                              {allDisplayed.map((d: any) => {
+                                const id = String(d._id);
+                                const checked = linkDossierIds.includes(id) || linkDossierIds.includes(d._id);
+                                const isConvOnly = !clientDossiers.some((cd: any) => String(cd._id) === id);
+                                return (
+                                  <label
+                                    key={id}
+                                    className="flex items-start gap-3 px-3 py-2.5 cursor-pointer hover:bg-accent/50 transition-colors"
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() => toggleDossier(id)}
+                                      className="mt-0.5 h-4 w-4 rounded border-input accent-primary"
+                                    />
+                                    <div className="flex-1 min-w-0">
+                                      <div className="text-sm font-medium truncate flex items-center gap-1.5">
+                                        {d.titre || d.reference || 'Dossier sans titre'}
+                                        {isConvOnly && (
+                                          <span className="text-[10px] bg-purple-100 text-purple-700 px-1 rounded shrink-0">conv</span>
+                                        )}
+                                      </div>
+                                      <div className="text-xs text-muted-foreground">
+                                        {(d.clientNom || d.clientPrenom) && (
+                                          <span className="mr-2">{`${d.clientPrenom || ''} ${d.clientNom || ''}`.trim()}</span>
+                                        )}
+                                        {d.numero && <span className="mr-2">N&deg; {d.numero}</span>}
+                                        <span>{d.statut}</span>
+                                      </div>
+                                    </div>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
                   </div>
                 </div>
               );
