@@ -2676,11 +2676,16 @@ export default function AdminWhatsAppPage() {
                       className="w-full border border-input rounded-md px-3 py-2 text-sm bg-background focus:outline-none focus:ring-2 focus:ring-ring"
                     >
                       <option value="">Aucun</option>
-                      {clients.map((c: any) => (
-                        <option key={c._id} value={c._id}>
-                          {c.prenom} {c.nom} ({c.email})
-                        </option>
-                      ))}
+                      {clients.map((c: any) => {
+                        const firstName = c.firstName || c.prenom || '';
+                        const lastName = c.lastName || c.nom || '';
+                        const fullName = `${firstName} ${lastName}`.trim();
+                        return (
+                          <option key={c._id} value={c._id}>
+                            {fullName ? `${fullName} (${c.email})` : c.email}
+                          </option>
+                        );
+                      })}
                     </select>
                   </div>
 
