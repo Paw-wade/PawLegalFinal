@@ -818,6 +818,12 @@ export default function AdminWhatsAppPage() {
       } as any);
       setToast({ message: 'Dossier cree avec succes', type: 'success' });
       setShowDossierModal(false);
+      if (selectedConv?._id) {
+        const refreshed = await whatsappAdminAPI.getConversation(selectedConv._id);
+        setSelectedConv(refreshed.data.conversation);
+        setClientDossiers(refreshed.data.clientDossiers || []);
+        loadConversations();
+      }
     } catch (err: any) {
       setToast({ message: err?.response?.data?.message || 'Erreur creation dossier', type: 'error' });
     } finally {
@@ -1342,20 +1348,28 @@ export default function AdminWhatsAppPage() {
                     <span className="opacity-70 truncate hidden md:inline">· {selectedConv.clientId.email}</span>
                   )}
                 </div>
-                {clientDossiers.length > 0 && (
-                  <div className="hidden md:flex flex-wrap gap-1 mt-1">
-                    {clientDossiers.map((d: any) => (
-                      <a
-                        key={d._id}
-                        href={`/admin/dossiers/${d._id}`}
-                        className="inline-flex items-center gap-1 text-xs bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300 px-2 py-0.5 rounded hover:bg-purple-200 dark:hover:bg-purple-800/40 transition-colors"
-                      >
-                        <FileText className="w-3 h-3 shrink-0" />
-                        <span className="truncate max-w-[120px]">{d.titre || d.reference || 'Dossier'}</span>
-                        <span className="opacity-60 shrink-0">· {d.statut}</span>
-                      </a>
-                    ))}
-                  </div>
+                {(() => {
+                  const convDossiers = (selectedConv.dossierIds as any[] || []).filter((d: any) => d && d._id);
+                  const clientDossierIds = new Set(clientDossiers.map((d: any) => String(d._id)));
+                  const extraDossiers = convDossiers.filter((d: any) => !clientDossierIds.has(String(d._id)));
+                  const allDossiers = [...clientDossiers, ...extraDossiers];
+                  if (!allDossiers.length) return null;
+                  return (
+                    <div className="hidden md:flex flex-wrap gap-1 mt-1">
+                      {allDossiers.map((d: any) => (
+                        <a
+                          key={d._id}
+                          href={`/admin/dossiers/${d._id}`}
+                          className="inline-flex items-center gap-1 text-xs bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300 px-2 py-0.5 rounded hover:bg-purple-200 dark:hover:bg-purple-800/40 transition-colors"
+                        >
+                          <FileText className="w-3 h-3 shrink-0" />
+                          <span className="truncate max-w-[120px]">{d.titre || d.reference || 'Dossier'}</span>
+                          <span className="opacity-60 shrink-0">· {d.statut}</span>
+                        </a>
+                      ))}
+                    </div>
+                  );
+                })()}
                 )}
               </div>
             </div>
