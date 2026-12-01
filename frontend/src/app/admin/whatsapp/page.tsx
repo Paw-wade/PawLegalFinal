@@ -690,7 +690,7 @@ export default function AdminWhatsAppPage() {
     setRdvForm({
       nom: parts.length > 1 ? parts[parts.length - 1] : (parts[0] || ''),
       prenom: parts.length > 1 ? parts.slice(0, -1).join(' ') : '',
-      email: selectedConv.clientId?.email || '',
+      email: extractClientEmail(selectedConv),
       telephone: formatPhone(selectedConv.phone),
       date: new Date().toISOString().slice(0, 10),
       heure: '09:00',
@@ -718,6 +718,24 @@ export default function AdminWhatsAppPage() {
     setShowTaskModal(true);
   }
 
+  function extractClientEmail(conv: any): string {
+    const adminEmail = (session?.user as any)?.email || '';
+    // Cherche un email dans les messages entrants du client (du plus recent au plus ancien)
+    const emailRegex = /[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}/;
+    const messages: any[] = conv.messages || [];
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const msg = messages[i];
+      if (msg.direction === 'inbound' && msg.type === 'text') {
+        const match = msg.content?.match(emailRegex);
+        if (match && match[0].toLowerCase() !== adminEmail.toLowerCase()) return match[0];
+      }
+    }
+    // Utilise l'email du client lie seulement si ce n'est pas l'email de l'admin
+    const linked = conv.clientId?.email || '';
+    if (linked && linked.toLowerCase() !== adminEmail.toLowerCase()) return linked;
+    return '';
+  }
+
   function openDossierModal() {
     if (!selectedConv) return;
     const name = getConvName(selectedConv);
@@ -725,7 +743,7 @@ export default function AdminWhatsAppPage() {
     setDossierForm({
       clientNom: parts.length > 1 ? parts[parts.length - 1] : (parts[0] || ''),
       clientPrenom: parts.length > 1 ? parts.slice(0, -1).join(' ') : '',
-      clientEmail: selectedConv.clientId?.email || '',
+      clientEmail: extractClientEmail(selectedConv),
       clientTelephone: formatPhone(selectedConv.phone),
       titre: '',
       categorie: 'sejour_titres',
