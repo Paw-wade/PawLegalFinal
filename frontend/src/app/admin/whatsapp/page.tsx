@@ -906,18 +906,50 @@ export default function AdminWhatsAppPage() {
     setShowLinkModal(true);
     const existingIds = (selectedConv?.dossierIds || []).map((d: any) => d?._id || d).filter(Boolean);
     setLinkDossierIds(existingIds);
-    setLinkClientId(selectedConv?.clientId?._id || selectedConv?.clientId || '');
-    if (dossiers.length === 0) {
-      try {
-        const r = await dossiersAPI.getAllDossiers({ limit: 200 } as any);
-        setDossiers(r.data?.dossiers || r.data || []);
-      } catch { /* ignore */ }
+
+    let allClients = clients;
+    let allDossiers = dossiers;
+    try {
+      const toLoad: Promise<void>[] = [];
+      if (clients.length === 0) toLoad.push(
+        userAPI.getAllUsers().then((r: any) => { allClients = r.data?.users || r.data || []; setClients(allClients); }).catch(() => {})
+      );
+      if (dossiers.length === 0) toLoad.push(
+        (dossiersAPI.getAllDossiers as any)({ limit: 200 }).then((r: any) => { allDossiers = r.data?.dossiers || r.data || []; setDossiers(allDossiers); }).catch(() => {})
+      );
+      await Promise.all(toLoad);
+    } catch { /* ignore */ }
+
+    // Auto-detecter le client : lien existant > telephone > email
+    const normalizePhone = (p: string) => (p || '').replace(/\D/g, '').slice(-9);
+    let detectedClientId: string = selectedConv?.clientId?._id || selectedConv?.clientId || '';
+
+    if (!detectedClientId && selectedConv?.phone && allClients.length > 0) {
+      const convDigits = normalizePhone(selectedConv.phone);
+      if (convDigits) {
+        const match = allClients.find((c: any) => normalizePhone(c.phone || c.telephone || '') === convDigits);
+        if (match) detectedClientId = match._id;
+      }
     }
-    if (clients.length === 0) {
-      try {
-        const r = await userAPI.getAllUsers();
-        setClients(r.data?.users || r.data || []);
-      } catch { /* ignore */ }
+
+    if (!detectedClientId && allClients.length > 0) {
+      const detectedEmail = extractClientEmail(selectedConv);
+      if (detectedEmail) {
+        const match = allClients.find((c: any) => c.email?.toLowerCase() === detectedEmail.toLowerCase());
+        if (match) detectedClientId = match._id;
+      }
+    }
+
+    setLinkClientId(detectedClientId);
+
+    if (detectedClientId && allDossiers.length > 0) {
+      const clientOwned = allDossiers
+        .filter((d: any) => {
+          const uid = typeof d.user === 'object' ? d.user?._id : d.user;
+          return uid === detectedClientId;
+        })
+        .map((d: any) => d._id);
+      setLinkDossierIds(Array.from(new Set([...existingIds, ...clientOwned])));
     }
   }
 
@@ -2607,12 +2639,13 @@ export default function AdminWhatsAppPage() {
             </div>
 
             {(() => {
-              const clientDossiers = linkClientId
-                ? dossiers.filter((d: any) => {
-                    const uid = typeof d.user === 'object' ? d.user?._id : d.user;
-                    return uid === linkClientId || d.clientId === linkClientId;
-                  })
-                : [];
+              const convDossierIds = (selectedConv?.dossierIds || []).map((d: any) => d?._id || d).filter(Boolean);
+              const clientDossiers = dossiers.filter((d: any) => {
+                const uid = typeof d.user === 'object' ? d.user?._id : d.user;
+                const matchesClient = linkClientId && (uid === linkClientId || d.clientId === linkClientId);
+                const linkedToConv = convDossierIds.includes(d._id);
+                return matchesClient || linkedToConv;
+              });
               const toggleDossier = (id: string) => {
                 setLinkDossierIds((prev) =>
                   prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
@@ -2625,9 +2658,12 @@ export default function AdminWhatsAppPage() {
                     const uid = typeof d.user === 'object' ? d.user?._id : d.user;
                     return uid === cid || d.clientId === cid;
                   });
-                  setLinkDossierIds(filtered.map((d: any) => d._id));
+                  const existing = convDossierIds.filter((id: string) =>
+                    !filtered.some((d: any) => d._id === id)
+                  );
+                  setLinkDossierIds([...filtered.map((d: any) => d._id), ...existing]);
                 } else {
-                  setLinkDossierIds([]);
+                  setLinkDossierIds(convDossierIds);
                 }
               };
               return (
