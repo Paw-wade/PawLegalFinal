@@ -144,6 +144,7 @@ export default function AdminWhatsAppPage() {
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
   const [unreadTotal, setUnreadTotal] = useState(0);
   const [showLinkModal, setShowLinkModal] = useState(false);
+  const [clientSearch, setClientSearch] = useState('');
   const [dossiers, setDossiers] = useState<any[]>([]);
   const [clients, setClients] = useState<any[]>([]);
   const [linkDossierIds, setLinkDossierIds] = useState<string[]>([]);
@@ -962,6 +963,7 @@ export default function AdminWhatsAppPage() {
       });
       setSelectedConv(res.data.conversation);
       setShowLinkModal(false);
+      setClientSearch('');
       setToast({ message: 'Lien mis à jour', type: 'success' });
       loadConversations();
     } catch {
@@ -2633,7 +2635,7 @@ export default function AdminWhatsAppPage() {
                 <Link2 className="w-4 h-4 text-primary" />
                 Lier la conversation
               </h2>
-              <button onClick={() => setShowLinkModal(false)} className="text-muted-foreground hover:text-foreground">
+              <button onClick={() => { setShowLinkModal(false); setClientSearch(''); }} className="text-muted-foreground hover:text-foreground">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -2666,27 +2668,60 @@ export default function AdminWhatsAppPage() {
                   setLinkDossierIds(convDossierIds);
                 }
               };
+              const getClientLabel = (c: any) => {
+                const firstName = c.firstName || c.prenom || '';
+                const lastName = c.lastName || c.nom || '';
+                const fullName = `${firstName} ${lastName}`.trim();
+                return fullName ? `${fullName} (${c.email})` : c.email;
+              };
+              const sortedClients = [...clients].sort((a: any, b: any) =>
+                getClientLabel(a).localeCompare(getClientLabel(b), 'fr', { sensitivity: 'base' })
+              );
+              const filteredClients = clientSearch.trim()
+                ? sortedClients.filter((c: any) =>
+                    getClientLabel(c).toLowerCase().includes(clientSearch.toLowerCase())
+                  )
+                : sortedClients;
+              const selectedClient = clients.find((c: any) => c._id === linkClientId);
               return (
                 <div className="space-y-4">
                   <div>
                     <label className="text-sm font-medium block mb-1">Client</label>
-                    <select
-                      value={linkClientId}
-                      onChange={(e) => handleClientChange(e.target.value)}
-                      className="w-full border border-input rounded-md px-3 py-2 text-sm bg-background focus:outline-none focus:ring-2 focus:ring-ring"
-                    >
-                      <option value="">Aucun</option>
-                      {clients.map((c: any) => {
-                        const firstName = c.firstName || c.prenom || '';
-                        const lastName = c.lastName || c.nom || '';
-                        const fullName = `${firstName} ${lastName}`.trim();
-                        return (
-                          <option key={c._id} value={c._id}>
-                            {fullName ? `${fullName} (${c.email})` : c.email}
-                          </option>
-                        );
-                      })}
-                    </select>
+                    {selectedClient && (
+                      <div className="flex items-center gap-2 mb-1.5 px-2 py-1 bg-primary/10 rounded text-sm text-primary font-medium">
+                        <span className="flex-1 truncate">{getClientLabel(selectedClient)}</span>
+                        <button type="button" onClick={() => { handleClientChange(''); setClientSearch(''); }} className="text-primary hover:text-primary/70 shrink-0 text-xs">x</button>
+                      </div>
+                    )}
+                    <input
+                      type="text"
+                      placeholder="Rechercher un client..."
+                      value={clientSearch}
+                      onChange={(e) => setClientSearch(e.target.value)}
+                      className="w-full border border-input rounded-md px-3 py-2 text-sm bg-background focus:outline-none focus:ring-2 focus:ring-ring mb-1"
+                    />
+                    <div className="border border-input rounded-md max-h-40 overflow-y-auto bg-background">
+                      <button
+                        type="button"
+                        onClick={() => { handleClientChange(''); setClientSearch(''); }}
+                        className={`w-full text-left px-3 py-2 text-sm hover:bg-accent transition-colors ${!linkClientId ? 'bg-accent font-medium' : ''}`}
+                      >
+                        Aucun
+                      </button>
+                      {filteredClients.map((c: any) => (
+                        <button
+                          key={c._id}
+                          type="button"
+                          onClick={() => { handleClientChange(c._id); setClientSearch(''); }}
+                          className={`w-full text-left px-3 py-2 text-sm hover:bg-accent transition-colors truncate ${linkClientId === c._id ? 'bg-accent font-medium' : ''}`}
+                        >
+                          {getClientLabel(c)}
+                        </button>
+                      ))}
+                      {filteredClients.length === 0 && (
+                        <p className="px-3 py-2 text-sm text-muted-foreground italic">Aucun resultat</p>
+                      )}
+                    </div>
                   </div>
 
                   <div>
