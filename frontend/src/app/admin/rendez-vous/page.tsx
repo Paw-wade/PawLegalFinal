@@ -202,7 +202,8 @@ export default function AdminRendezVousPage() {
   const [adminBookingInformClient, setAdminBookingInformClient] = useState(true);
   const [adminBookingInformTeam, setAdminBookingInformTeam] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
-  const [viewMode, setViewMode] = useState<'calendar' | 'list'>('calendar');
+  const [viewMode, setViewMode] = useState<'calendar' | 'list'>('list');
+  const [calPopupRdv, setCalPopupRdv] = useState<any>(null);
   const [calWeekOffset, setCalWeekOffset] = useState(0);
   // Fonction pour obtenir la date du jour au format YYYY-MM-DD
   const getTodayDate = () => new Date().toISOString().split('T')[0];
@@ -700,7 +701,7 @@ export default function AdminRendezVousPage() {
   const compactDossierBooking = !!appointmentLinkedDossierId;
 
   // ---- Helpers calendrier ----
-  const CAL_HOURS = ['08','09','10','11','12','13','14','15','16','17','18'];
+  const CAL_HOURS = ['07','08','09','10','11','12','13','14','15','16','17','18','19','20'];
 
   // Vérifie si la valeur heure est un créneau réel (format HH:MM)
   // Exclut les placeholders comme "A definir", "A definir", etc.
@@ -976,7 +977,7 @@ export default function AdminRendezVousPage() {
                           return (
                             <div
                               key={rdv._id || rdv.id}
-                              onClick={() => openEdit(rdv)}
+                              onClick={() => setCalPopupRdv(rdv)}
                               className={`flex items-center gap-2 rounded-lg border-l-4 ${style.border} bg-white px-3 py-2 cursor-pointer hover:shadow-sm transition-shadow max-w-xs`}
                             >
                               <span className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${avColor}`}>{getInitialsFromRdv(rdv)}</span>
@@ -1019,7 +1020,7 @@ export default function AdminRendezVousPage() {
                               return (
                                 <div
                                   key={rdv._id || rdv.id}
-                                  onClick={() => openEdit(rdv)}
+                                  onClick={() => setCalPopupRdv(rdv)}
                                   className={`rounded-lg border-l-4 ${style.border} ${style.bg} px-2 py-1.5 mb-1 cursor-pointer hover:shadow-sm transition-shadow text-left w-full`}
                                 >
                                   <p className="text-[10px] text-gray-500 font-medium">{rdv.heure ? rdv.heure.substring(0,5) : ''}</p>
@@ -1055,6 +1056,45 @@ export default function AdminRendezVousPage() {
                   >
                     Aller au plus proche
                   </button>
+                </div>
+              )}
+              {/* Mini-popup actions RDV calendrier */}
+              {calPopupRdv && (
+                <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" onClick={() => setCalPopupRdv(null)}>
+                  <div className="bg-white rounded-xl shadow-xl p-5 max-w-sm w-full" onClick={(e) => e.stopPropagation()}>
+                    {(() => {
+                      const r = calPopupRdv;
+                      const s = r.statut || 'en_attente';
+                      const style = rdvStatusStyle(s, r.effectue);
+                      const dateStr = r.date ? new Date(r.date).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }) : '';
+                      return (
+                        <>
+                          <div className="flex items-start gap-3 mb-4">
+                            <span className={`w-10 h-10 rounded-full flex items-center justify-center text-sm font-bold shrink-0 ${avatarColor((r.prenom||'')+(r.nom||''))}`}>{getInitialsFromRdv(r)}</span>
+                            <div className="flex-1 min-w-0">
+                              <p className="font-semibold text-gray-900">{`${r.prenom||''} ${r.nom||''}`.trim() || 'Client'}</p>
+                              <p className="text-xs text-gray-500">{dateStr}{r.heure ? ` a ${r.heure.substring(0,5)}` : ''}</p>
+                              {r.motif && <p className="text-xs text-gray-400 mt-0.5 truncate">{r.motif}</p>}
+                            </div>
+                            <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full shrink-0 ${style.badge}`}>{style.label}</span>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            {s === 'en_attente' && (
+                              <>
+                                <button className="flex-1 text-sm px-3 py-1.5 rounded-lg border border-green-200 text-green-700 hover:bg-green-50 font-medium transition-colors" onClick={async () => { try { await appointmentsAPI.updateAppointment(r._id||r.id, { statut: 'confirme' }); await loadAppointments(); setCalPopupRdv(null); } catch {} }}>Confirmer</button>
+                                <button className="flex-1 text-sm px-3 py-1.5 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 font-medium transition-colors" onClick={async () => { try { await appointmentsAPI.updateAppointment(r._id||r.id, { statut: 'annule' }); await loadAppointments(); setCalPopupRdv(null); } catch {} }}>Refuser</button>
+                              </>
+                            )}
+                            {s === 'confirme' && (
+                              <button className="flex-1 text-sm px-3 py-1.5 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 font-medium transition-colors" onClick={async () => { try { await appointmentsAPI.updateAppointment(r._id||r.id, { statut: 'termine' }); await loadAppointments(); setCalPopupRdv(null); } catch {} }}>Marquer termine</button>
+                            )}
+                            <button className="text-sm px-3 py-1.5 rounded-lg border border-orange-200 text-orange-700 hover:bg-orange-50 font-medium transition-colors" onClick={() => { setCalPopupRdv(null); openEdit(calPopupRdv); }}>Modifier</button>
+                            <button className="text-sm px-3 py-1.5 rounded-lg border border-gray-100 text-gray-400 hover:bg-gray-50 transition-colors" onClick={() => setCalPopupRdv(null)}>Fermer</button>
+                          </div>
+                        </>
+                      );
+                    })()}
+                  </div>
                 </div>
               )}
               </>
@@ -1142,16 +1182,16 @@ export default function AdminRendezVousPage() {
                       {statut === 'en_attente' && (
                         <>
                           <button className="text-xs px-2.5 py-1 rounded-md border border-green-200 text-green-700 hover:bg-green-50 transition-colors" onClick={async () => { try { await appointmentsAPI.updateAppointment(rdv._id || rdv.id, { statut: 'confirme' }); await loadAppointments(); } catch {} }}>Confirmer</button>
-                          <button className="text-xs px-2.5 py-1 rounded-md border border-red-200 text-red-700 hover:bg-red-50 transition-colors" onClick={async () => { if(confirm('Refuser ce RDV ?')) { try { await appointmentsAPI.updateAppointment(rdv._id || rdv.id, { statut: 'annule' }); await loadAppointments(); } catch {} } }}>Refuser</button>
+                          <button className="text-xs px-2.5 py-1 rounded-md border border-red-200 text-red-700 hover:bg-red-50 transition-colors" onClick={async () => { try { await appointmentsAPI.updateAppointment(rdv._id || rdv.id, { statut: 'annule' }); await loadAppointments(); } catch {} }}>Refuser</button>
                         </>
                       )}
                       <button className="text-xs px-2.5 py-1 rounded-md border border-gray-200 text-gray-600 hover:bg-gray-50 transition-colors" onClick={() => openEdit(rdv)}>Modifier</button>
                       {!rdv.archived ? (
-                        <button className="text-xs px-2.5 py-1 rounded-md border border-gray-200 text-gray-600 hover:bg-gray-50 transition-colors" onClick={async () => { if(confirm('Archiver ?')) { try { await appointmentsAPI.archiveAppointment(rdv._id || rdv.id, true); await loadAppointments(); } catch {} } }}>Archiver</button>
+                        <button className="text-xs px-2.5 py-1 rounded-md border border-gray-200 text-gray-600 hover:bg-gray-50 transition-colors" onClick={async () => { try { await appointmentsAPI.archiveAppointment(rdv._id || rdv.id, true); await loadAppointments(); } catch {} }}>Archiver</button>
                       ) : (
                         <>
                           <button className="text-xs px-2.5 py-1 rounded-md border border-blue-200 text-blue-700 hover:bg-blue-50 transition-colors" onClick={async () => { try { await appointmentsAPI.archiveAppointment(rdv._id || rdv.id, false); await loadAppointments(); } catch {} }}>Desarchiver</button>
-                          <button className="text-xs px-2.5 py-1 rounded-md border border-red-200 text-red-700 hover:bg-red-50 transition-colors" disabled={deletingAppointmentId === (rdv._id || rdv.id)} onClick={async () => { const id = rdv._id || rdv.id; if (!confirm('Supprimer definitivement ?')) return; setDeletingAppointmentId(id); try { await appointmentsAPI.deleteAppointment(id); await loadAppointments(); } catch {} finally { setDeletingAppointmentId(null); } }}>{deletingAppointmentId === (rdv._id || rdv.id) ? '...' : 'Supprimer'}</button>
+                          <button className="text-xs px-2.5 py-1 rounded-md border border-red-200 text-red-700 hover:bg-red-50 transition-colors" disabled={deletingAppointmentId === (rdv._id || rdv.id)} onClick={async () => { const id = rdv._id || rdv.id; setDeletingAppointmentId(id); try { await appointmentsAPI.deleteAppointment(id); await loadAppointments(); } catch {} finally { setDeletingAppointmentId(null); } }}>{deletingAppointmentId === (rdv._id || rdv.id) ? '...' : 'Supprimer'}</button>
                         </>
                       )}
                     </div>
