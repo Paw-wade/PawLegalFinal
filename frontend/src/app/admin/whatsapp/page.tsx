@@ -2210,7 +2210,16 @@ export default function AdminWhatsAppPage() {
                                     if (preview) {
                                       setPreviewMedia({ url: r.data.url, filename: msg.filename || 'document', mimeType: msg.mimeType || '' });
                                     } else {
-                                      window.open(r.data.url, '_blank');
+                                      const resp = await fetch(r.data.url);
+                                      const blob = await resp.blob();
+                                      const blobUrl = URL.createObjectURL(blob);
+                                      const a = document.createElement('a');
+                                      a.href = blobUrl;
+                                      a.download = msg.filename || 'document';
+                                      document.body.appendChild(a);
+                                      a.click();
+                                      document.body.removeChild(a);
+                                      setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
                                     }
                                   } catch {
                                     setToast({ message: 'Impossible de charger le fichier', type: 'error' });
