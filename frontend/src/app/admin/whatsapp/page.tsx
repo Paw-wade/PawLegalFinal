@@ -2227,14 +2227,12 @@ export default function AdminWhatsAppPage() {
                                 return (
                                   <>
                                     {isViewable && (
-                                      <button onClick={() => fetchAndOpen(true)} style={btnStyle}>
-                                        <svg xmlns="http://www.w3.org/2000/svg" style={{ width: '0.7rem', height: '0.7rem' }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-                                        Apercu
+                                      <button onClick={() => fetchAndOpen(true)} title="Apercu" style={btnStyle}>
+                                        <svg xmlns="http://www.w3.org/2000/svg" style={{ width: '0.75rem', height: '0.75rem' }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                                       </button>
                                     )}
-                                    <button onClick={() => fetchAndOpen(false)} style={btnStyle}>
-                                      <Download style={{ width: '0.7rem', height: '0.7rem' }} />
-                                      Telecharger
+                                    <button onClick={() => fetchAndOpen(false)} title="Telecharger" style={btnStyle}>
+                                      <Download style={{ width: '0.75rem', height: '0.75rem' }} />
                                     </button>
                                   </>
                                 );
