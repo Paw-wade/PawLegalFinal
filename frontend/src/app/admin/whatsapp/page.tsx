@@ -183,6 +183,7 @@ export default function AdminWhatsAppPage() {
   const [showQRMenu, setShowQRMenu] = useState(false);
   const [qrFilter, setQrFilter] = useState('');
   const [mediaUrlCache, setMediaUrlCache] = useState<Record<string, string>>({});
+  const [previewMedia, setPreviewMedia] = useState<{ url: string; filename: string; mimeType?: string } | null>(null);
   const [showPinned, setShowPinned] = useState(true);
   const [showAttachmentsPanel, setShowAttachmentsPanel] = useState(false);
   const [showDossierPanel, setShowDossierPanel] = useState(false);
@@ -2197,31 +2198,47 @@ export default function AdminWhatsAppPage() {
                               <MediaIcon type={msg.type} />
                               <span className="capitalize">{msg.type}</span>
                               {msg.filename && <span className="truncate max-w-[140px]">· {msg.filename}</span>}
-                              {msg.mediaId && (
-                                <button
-                                  onClick={async () => {
-                                    try {
-                                      const r = await whatsappAdminAPI.getMedia(msg.mediaId, {
-                                        convId: selectedConv._id,
-                                        filename: msg.filename || undefined,
-                                        mimeType: msg.mimeType || undefined,
-                                      });
-                                      if (r.data?.url) window.open(r.data.url, '_blank');
-                                    } catch {
-                                      setToast({ message: 'Impossible de télécharger le fichier', type: 'error' });
+                              {msg.mediaId && (() => {
+                                const fetchAndOpen = async (preview: boolean) => {
+                                  try {
+                                    const r = await whatsappAdminAPI.getMedia(msg.mediaId, {
+                                      convId: selectedConv._id,
+                                      filename: msg.filename || undefined,
+                                      mimeType: msg.mimeType || undefined,
+                                    });
+                                    if (!r.data?.url) return;
+                                    if (preview) {
+                                      setPreviewMedia({ url: r.data.url, filename: msg.filename || 'document', mimeType: msg.mimeType || '' });
+                                    } else {
+                                      window.open(r.data.url, '_blank');
                                     }
-                                  }}
-                                  style={{
-                                    display: 'inline-flex', alignItems: 'center', gap: '0.2rem',
-                                    fontSize: '0.7rem', padding: '0.1rem 0.4rem', borderRadius: '0.3rem',
-                                    border: '1px solid currentColor', opacity: 0.8, cursor: 'pointer',
-                                    background: 'transparent', color: 'inherit',
-                                  }}
-                                >
-                                  <Download style={{ width: '0.7rem', height: '0.7rem' }} />
-                                  Télécharger
-                                </button>
-                              )}
+                                  } catch {
+                                    setToast({ message: 'Impossible de charger le fichier', type: 'error' });
+                                  }
+                                };
+                                const btnStyle: React.CSSProperties = {
+                                  display: 'inline-flex', alignItems: 'center', gap: '0.2rem',
+                                  fontSize: '0.7rem', padding: '0.1rem 0.4rem', borderRadius: '0.3rem',
+                                  border: '1px solid currentColor', opacity: 0.8, cursor: 'pointer',
+                                  background: 'transparent', color: 'inherit',
+                                };
+                                const fname = (msg.filename || '').toLowerCase();
+                                const isViewable = fname.endsWith('.pdf') || fname.endsWith('.jpg') || fname.endsWith('.jpeg') || fname.endsWith('.png') || fname.endsWith('.gif') || fname.endsWith('.webp') || (msg.mimeType || '').startsWith('image/') || (msg.mimeType || '') === 'application/pdf';
+                                return (
+                                  <>
+                                    {isViewable && (
+                                      <button onClick={() => fetchAndOpen(true)} style={btnStyle}>
+                                        <svg xmlns="http://www.w3.org/2000/svg" style={{ width: '0.7rem', height: '0.7rem' }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                                        Apercu
+                                      </button>
+                                    )}
+                                    <button onClick={() => fetchAndOpen(false)} style={btnStyle}>
+                                      <Download style={{ width: '0.7rem', height: '0.7rem' }} />
+                                      Telecharger
+                                    </button>
+                                  </>
+                                );
+                              })()}
                             </div>
                           )}
 
@@ -2814,6 +2831,35 @@ export default function AdminWhatsAppPage() {
               >
                 Enregistrer
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Modal : apercu document/image ── */}
+      {previewMedia && (
+        <div className="fixed inset-0 bg-black/80 z-[100] flex flex-col items-center justify-center p-4" onClick={() => setPreviewMedia(null)}>
+          <div className="w-full max-w-4xl max-h-[90vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between mb-2 px-1">
+              <span className="text-white text-sm font-medium truncate max-w-[70%]">{previewMedia.filename}</span>
+              <div className="flex gap-2">
+                <a href={previewMedia.url} target="_blank" rel="noopener noreferrer" className="text-xs text-white/80 hover:text-white border border-white/30 rounded px-2.5 py-1 flex items-center gap-1">
+                  <Download style={{ width: '0.75rem', height: '0.75rem' }} />
+                  Telecharger
+                </a>
+                <button onClick={() => setPreviewMedia(null)} className="text-white/80 hover:text-white border border-white/30 rounded px-2.5 py-1 text-xs">Fermer</button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-auto bg-white rounded-lg" style={{ minHeight: '60vh' }}>
+              {(() => {
+                const mt = previewMedia.mimeType || '';
+                const fn = previewMedia.filename.toLowerCase();
+                const isImage = mt.startsWith('image/') || fn.endsWith('.jpg') || fn.endsWith('.jpeg') || fn.endsWith('.png') || fn.endsWith('.gif') || fn.endsWith('.webp');
+                if (isImage) {
+                  return <img src={previewMedia.url} alt={previewMedia.filename} className="w-full h-full object-contain" style={{ maxHeight: '80vh' }} />;
+                }
+                return <embed src={previewMedia.url} type={mt || 'application/pdf'} className="w-full" style={{ height: '80vh' }} />;
+              })()}
             </div>
           </div>
         </div>
