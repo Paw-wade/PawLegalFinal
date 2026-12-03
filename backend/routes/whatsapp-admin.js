@@ -22,7 +22,7 @@ router.get('/media/:mediaId', async (req, res) => {
       const conv = await WhatsappConversation.findById(convId).select('messages').lean();
       const msg = conv?.messages?.find((m) => m.mediaId === mediaId);
       if (msg?.mediaUri) {
-        const url = await getS3PresignedUrl(msg.mediaUri, { expiresIn: 300, fileName: filename || 'document', inline: true });
+        const url = await getS3PresignedUrl(msg.mediaUri, { expiresIn: 3600, fileName: filename || 'document', inline: true });
         if (url) return res.json({ success: true, url, cached: true });
       }
     }
@@ -72,7 +72,7 @@ router.get('/media/:mediaId', async (req, res) => {
       ).catch(() => {});
     }
 
-    const url = await getS3PresignedUrl(r2Uri, { expiresIn: 300, fileName: filename || 'document', inline: true });
+    const url = await getS3PresignedUrl(r2Uri, { expiresIn: 3600, fileName: filename || 'document', inline: true });
     res.json({ success: true, url, cached: false });
   } catch (err) {
     console.error('[WhatsApp Media] Erreur:', err.message);

@@ -2178,12 +2178,58 @@ export default function AdminWhatsAppPage() {
                           {msg.type === 'image' && msg.mediaId && (
                             <div className="mb-1">
                               {cachedUrl ? (
-                                <img
-                                  src={cachedUrl}
-                                  alt={msg.filename || 'image'}
-                                  className="max-w-[200px] rounded cursor-pointer hover:opacity-90 transition-opacity"
-                                  onClick={() => window.open(cachedUrl, '_blank')}
-                                />
+                                <>
+                                  <img
+                                    src={cachedUrl}
+                                    alt={msg.filename || 'image'}
+                                    className="max-w-[200px] rounded cursor-pointer hover:opacity-90 transition-opacity"
+                                    onClick={() => setPreviewMedia({ url: cachedUrl, filename: msg.filename || 'photo.jpg', mimeType: msg.mimeType || 'image/jpeg' })}
+                                    onError={() => setMediaUrlCache(prev => { const n = { ...prev }; delete n[msg.mediaId]; return n; })}
+                                  />
+                                  <div className="flex items-center gap-1 mt-1">
+                                    {(() => {
+                                      const imgBtnStyle: React.CSSProperties = {
+                                        display: 'inline-flex', alignItems: 'center', gap: '0.2rem',
+                                        fontSize: '0.7rem', padding: '0.1rem 0.4rem', borderRadius: '0.3rem',
+                                        border: '1px solid currentColor', opacity: 0.8, cursor: 'pointer',
+                                        background: 'transparent', color: 'inherit',
+                                      };
+                                      const handleDownload = async () => {
+                                        try {
+                                          const resp = await fetch(cachedUrl);
+                                          const blob = await resp.blob();
+                                          const blobUrl = URL.createObjectURL(blob);
+                                          const a = document.createElement('a');
+                                          a.href = blobUrl;
+                                          a.download = msg.filename || 'photo.jpg';
+                                          document.body.appendChild(a);
+                                          a.click();
+                                          document.body.removeChild(a);
+                                          setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
+                                        } catch {
+                                          setToast({ message: 'Impossible de telecharger l\'image', type: 'error' });
+                                        }
+                                      };
+                                      return (
+                                        <>
+                                          <button
+                                            onClick={() => setPreviewMedia({ url: cachedUrl, filename: msg.filename || 'photo.jpg', mimeType: msg.mimeType || 'image/jpeg' })}
+                                            title="Apercu"
+                                            style={imgBtnStyle}
+                                          >
+                                            <svg xmlns="http://www.w3.org/2000/svg" style={{ width: '0.75rem', height: '0.75rem' }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                                          </button>
+                                          <button onClick={handleDownload} title="Telecharger" style={imgBtnStyle}>
+                                            <Download style={{ width: '0.75rem', height: '0.75rem' }} />
+                                          </button>
+                                          <button onClick={() => openSaveToDossierModal(msg)} title="Enregistrer dans le dossier" style={imgBtnStyle}>
+                                            <FolderPlus style={{ width: '0.75rem', height: '0.75rem' }} />
+                                          </button>
+                                        </>
+                                      );
+                                    })()}
+                                  </div>
+                                </>
                               ) : (
                                 <div className="w-[200px] h-[120px] bg-muted rounded flex items-center justify-center">
                                   <Image className="w-6 h-6 text-muted-foreground opacity-40" />
