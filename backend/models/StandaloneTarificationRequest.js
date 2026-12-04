@@ -5,8 +5,28 @@ const standaloneTarificationRequestSchema = new mongoose.Schema(
     user: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
-      required: true,
+      required: false,
       index: true,
+    },
+    isGuest: {
+      type: Boolean,
+      default: false,
+    },
+    guestNom: {
+      type: String,
+      trim: true,
+      maxlength: 200,
+    },
+    guestEmail: {
+      type: String,
+      trim: true,
+      maxlength: 500,
+      lowercase: true,
+    },
+    guestPhone: {
+      type: String,
+      trim: true,
+      maxlength: 50,
     },
     adminSender: {
       type: mongoose.Schema.Types.ObjectId,

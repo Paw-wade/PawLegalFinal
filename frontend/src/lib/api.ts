@@ -1352,6 +1352,10 @@ export const dossiersAPI = {
   notifyTarificationUserStandalone: (payload: { userId: string; motif: string; amount?: number | null }) =>
     api.post('/user/dossiers/tarification-notify-user', payload),
 
+  /** Admin / superadmin : envoyer une demande de paiement par email/SMS a un tiers sans compte Ada Papers */
+  notifyTarificationGuest: (payload: { guestNom: string; guestEmail: string; guestPhone?: string; motif: string; amount?: number | null }) =>
+    api.post('/user/dossiers/tarification-guest-notify', payload),
+
   /** Client : accepter/refuser une demande de tarification sans dossier */
   respondStandaloneTarificationRequest: (
     requestId: string,

@@ -3681,6 +3681,143 @@ router.post(
   }
 );
 
+// @route   POST /api/user/dossiers/tarification-guest-notify
+// @desc    Envoyer une demande de paiement par email/SMS a un tiers sans compte Ada Papers
+// @access  Private (admin, superadmin)
+router.post(
+  '/tarification-guest-notify',
+  protect,
+  authorize('admin', 'superadmin'),
+  [
+    body('guestNom').notEmpty().trim().withMessage('Le nom du destinataire est requis.'),
+    body('guestEmail').isEmail().normalizeEmail({ gmail_dots: false }).withMessage('Email invalide.'),
+    body('guestPhone').optional({ nullable: true }).trim(),
+    body('motif').notEmpty().trim().withMessage('Le motif est requis.'),
+    body('amount')
+      .optional({ nullable: true })
+      .custom((v) => {
+        if (v === '' || v == null) return true;
+        const n = Number(typeof v === 'string' ? v.replace(',', '.').trim() : v);
+        return Number.isFinite(n) && n >= 0;
+      })
+      .withMessage('Montant invalide.'),
+  ],
+  async (req, res) => {
+    try {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) {
+        return res.status(400).json({ success: false, message: 'Erreurs de validation', errors: errors.array() });
+      }
+
+      const guestNom = String(req.body.guestNom || '').trim().slice(0, 200);
+      const guestEmail = String(req.body.guestEmail || '').trim().toLowerCase();
+      const guestPhone = String(req.body.guestPhone || '').trim().slice(0, 50) || null;
+      const motif = String(req.body.motif || '').trim().slice(0, 1000);
+      const amountRaw = req.body.amount;
+      const amount =
+        amountRaw === '' || amountRaw == null
+          ? null
+          : Number(typeof amountRaw === 'string' ? amountRaw.replace(',', '.').trim() : amountRaw);
+
+      const amountLine =
+        amount != null && Number.isFinite(amount) && amount > 0
+          ? `Montant a regler : ${amount.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} EUR`
+          : null;
+
+      const requestDoc = await StandaloneTarificationRequest.create({
+        isGuest: true,
+        guestNom,
+        guestEmail,
+        guestPhone: guestPhone || undefined,
+        adminSender: req.user.id,
+        motif,
+        ...(amount != null && Number.isFinite(amount) ? { amount } : {}),
+        status: 'pending',
+      });
+
+      let emailSent = false;
+      let emailSkipped = null;
+      try {
+        const amountHtml = amountLine ? `<p><strong>${escapeHtml(amountLine)}</strong></p>` : '';
+        const htmlContent = `
+<p>Bonjour ${escapeHtml(guestNom)},</p>
+<p>L'equipe Ada Papers vous adresse une demande de reglement.</p>
+<p><strong>Motif :</strong> ${escapeHtml(motif)}</p>
+${amountHtml}
+<p>Vous pouvez regler par l'un des moyens suivants :</p>
+<table style="border-collapse:collapse;margin:12px 0">
+  <tr><td style="padding:6px 14px 6px 0;font-weight:bold">WERO</td><td style="padding:6px 0;font-family:monospace">+33 7 68 03 33 58</td></tr>
+  <tr><td style="padding:6px 14px 6px 0;font-weight:bold">PayPal</td><td style="padding:6px 0">wadepaw@gmail.com</td></tr>
+  <tr><td style="padding:6px 14px 6px 0;font-weight:bold">Virement</td><td style="padding:6px 0;font-family:monospace">FR76 3000 4012 1800 0014 7080 247</td></tr>
+</table>
+<p style="font-size:0.85em;color:#555">Merci d'indiquer <strong>${escapeHtml(motif.slice(0, 50))}</strong> en reference de votre paiement.</p>
+<p style="margin-top:16px">Cordialement,<br>L'equipe Ada Papers</p>`;
+
+        const textContent = [
+          `Bonjour ${guestNom},`,
+          ``,
+          `Ada Papers vous adresse une demande de reglement.`,
+          `Motif : ${motif}`,
+          amountLine || '',
+          ``,
+          `Coordonnees de paiement :`,
+          `  WERO      : +33 7 68 03 33 58`,
+          `  PayPal    : wadepaw@gmail.com`,
+          `  Virement  : FR76 3000 4012 1800 0014 7080 247`,
+          ``,
+          `Reference a indiquer : ${motif.slice(0, 50)}`,
+          ``,
+          `Cordialement,`,
+          `L'equipe Ada Papers`,
+        ].filter((l) => l !== null).join('\n');
+
+        emailSent = await sendTransactionalEmail({
+          to: guestEmail,
+          toName: guestNom,
+          subject: `Demande de reglement - Ada Papers`,
+          htmlContent,
+          textContent,
+        });
+        if (!emailSent) emailSkipped = 'brevo_error';
+      } catch (mailErr) {
+        console.error('[tarification-guest] Email error:', mailErr);
+        emailSkipped = mailErr?.message || 'email_error';
+      }
+
+      let smsSent = false;
+      let smsSkipped = null;
+      const formattedPhone = formatPhoneNumber(guestPhone || '');
+      if (!formattedPhone) {
+        smsSkipped = 'no_phone';
+      } else if (!formattedPhone.startsWith('+33')) {
+        smsSkipped = 'non_fr_phone';
+      } else {
+        try {
+          const smsText = `Ada Papers - Paiement requis${amount ? ` ${amount.toFixed(2)}EUR` : ''}. Motif: ${motif.slice(0, 60)}. WERO: +33768033358 / Virement: FR76...247. Ref: ${motif.slice(0, 30)}`;
+          await sendSMS(formattedPhone, smsText);
+          smsSent = true;
+        } catch (smsErr) {
+          console.error('[tarification-guest] SMS error:', smsErr);
+          smsSkipped = smsErr?.message || 'sms_error';
+        }
+      }
+
+      return res.json({
+        success: true,
+        message: `Demande envoyee a ${guestNom} (${guestEmail}).`,
+        requestId: requestDoc._id,
+        emailSent,
+        emailSkipped: emailSent ? null : emailSkipped,
+        smsSent,
+        smsSkipped: smsSent ? null : smsSkipped,
+      });
+    } catch (error) {
+      console.error('[tarification-guest] Erreur:', error);
+      return res.status(500).json({ success: false, message: 'Erreur serveur', error: process.env.NODE_ENV === 'development' ? error.message : undefined });
+    }
+  }
+);
+
 // @route   POST /api/user/dossiers/tarification-standalone/:requestId/respond
 // @desc    Réponse client à une demande de tarification sans dossier (accept/refuse)
 // @access  Private (client propriétaire)

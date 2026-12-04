@@ -305,6 +305,10 @@ export default function AdminDossiersTarificationPage() {
   const [manualUserFilter, setManualUserFilter] = useState('');
   const [standaloneRequests, setStandaloneRequests] = useState<any[]>([]);
   const [showManualTarificationModal, setShowManualTarificationModal] = useState(false);
+  const [manualMode, setManualMode] = useState<'compte' | 'guest'>('compte');
+  const [guestNom, setGuestNom] = useState('');
+  const [guestEmail, setGuestEmail] = useState('');
+  const [guestPhone, setGuestPhone] = useState('');
   const [standaloneStatusFilter, setStandaloneStatusFilter] = useState<StandaloneStatusFilter>('all');
   const [remindingStandaloneId, setRemindingStandaloneId] = useState<string | null>(null);
   const [cancellingStandaloneId, setCancellingStandaloneId] = useState<string | null>(null);
@@ -783,6 +787,47 @@ export default function AdminDossiersTarificationPage() {
     }
   };
 
+  const handleGuestNotify = async () => {
+    if (!guestNom.trim()) { showFeedback('error', 'Le nom est requis.'); return; }
+    if (!guestEmail.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(guestEmail.trim())) {
+      showFeedback('error', 'Email invalide.'); return;
+    }
+    if (manualMotif.trim().length < 3) { showFeedback('error', 'Motif trop court (3 caractères min).'); return; }
+    let amountValue: number | null = null;
+    if (manualAmount.trim()) {
+      const n = Number(manualAmount.trim().replace(',', '.'));
+      if (!Number.isFinite(n) || n < 0) { showFeedback('error', 'Montant invalide.'); return; }
+      amountValue = n;
+    }
+    setManualSending(true);
+    try {
+      const res = await dossiersAPI.notifyTarificationGuest({
+        guestNom: guestNom.trim(),
+        guestEmail: guestEmail.trim(),
+        guestPhone: guestPhone.trim() || undefined,
+        motif: manualMotif.trim(),
+        amount: amountValue,
+      });
+      if (res.data?.success) {
+        const infos = [
+          res.data?.emailSent ? 'Email: OK' : `Email: non envoye${res.data?.emailSkipped ? ` (${res.data.emailSkipped})` : ''}`,
+          res.data?.smsSent ? 'SMS: OK' : `SMS: non envoye${res.data?.smsSkipped ? ` (${res.data.smsSkipped})` : ''}`,
+        ];
+        showFeedback('success', `${res.data?.message || 'Envoye.'} ${infos.join(' · ')}`);
+        setGuestNom(''); setGuestEmail(''); setGuestPhone('');
+        setManualMotif(''); setManualAmount('');
+        setShowManualTarificationModal(false);
+        await load();
+      } else {
+        showFeedback('error', res.data?.message || 'Echec de l\'envoi.');
+      }
+    } catch (e: any) {
+      showFeedback('error', e?.response?.data?.message || e?.message || 'Erreur serveur.');
+    } finally {
+      setManualSending(false);
+    }
+  };
+
   const handleStandaloneReminder = async (requestId: string) => {
     if (!requestId) return;
     setRemindingStandaloneId(requestId);
@@ -1242,19 +1287,21 @@ export default function AdminDossiersTarificationPage() {
     return (
       <div className="space-y-3">
         {requests.map((req: any) => {
+          const isGuest = !!req?.isGuest;
           const user = req?.user || {};
           const statusValue = String(req?.status || 'pending');
           const reminderState = getStandaloneReminderState(req);
           const statusUi =
             statusValue === 'accepted'
-              ? { label: 'Accepté', classes: 'border-emerald-300 bg-emerald-50 text-emerald-800' }
+              ? { label: 'Accepte', classes: 'border-emerald-300 bg-emerald-50 text-emerald-800' }
               : statusValue === 'refused'
-              ? { label: 'Refusé', classes: 'border-rose-300 bg-rose-50 text-rose-800' }
+              ? { label: 'Refuse', classes: 'border-rose-300 bg-rose-50 text-rose-800' }
               : statusValue === 'cancelled'
-              ? { label: 'Annulé', classes: 'border-gray-300 bg-gray-100 text-gray-700' }
+              ? { label: 'Annule', classes: 'border-gray-300 bg-gray-100 text-gray-700' }
               : { label: 'En attente', classes: 'border-amber-300 bg-amber-50 text-amber-800' };
-          const displayName =
-            [user?.firstName, user?.lastName].filter(Boolean).join(' ').trim() || user?.email || 'Utilisateur';
+          const displayName = isGuest
+            ? req?.guestNom || req?.guestEmail || 'Destinataire'
+            : [user?.firstName, user?.lastName].filter(Boolean).join(' ').trim() || user?.email || 'Utilisateur';
           const amountText =
             req?.amount != null && Number.isFinite(Number(req.amount))
               ? `${formatMontant(Number(req.amount))} EUR`
@@ -1264,8 +1311,18 @@ export default function AdminDossiersTarificationPage() {
             <article key={String(req?._id)} className="rounded-xl border border-border bg-card p-4 shadow-sm">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
-                  <p className="text-sm font-semibold text-foreground">{displayName}</p>
-                  <p className="text-xs text-muted-foreground">{user?.email || 'Email non renseigné'}</p>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <p className="text-sm font-semibold text-foreground">{displayName}</p>
+                    {isGuest && (
+                      <span className="inline-flex rounded-full border border-violet-300 bg-violet-50 px-2 py-0.5 text-[10px] font-semibold text-violet-800">
+                        Hors compte
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    {isGuest ? (req?.guestEmail || '') : (user?.email || 'Email non renseigne')}
+                    {isGuest && req?.guestPhone ? ` · ${req.guestPhone}` : ''}
+                  </p>
                 </div>
                 <span className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold ${statusUi.classes}`}>
                   {statusUi.label}
@@ -1528,10 +1585,12 @@ export default function AdminDossiersTarificationPage() {
             <div className="mb-4 flex items-start justify-between gap-3">
               <div>
                 <h2 id="manual-tarification-title" className="text-lg font-semibold text-foreground">
-                  Envoyer une tarification sans dossier
+                  Envoyer une tarification
                 </h2>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Canaux : in-app, push, email. SMS uniquement si le numéro est en +33.
+                  {manualMode === 'compte'
+                    ? 'Canaux : in-app, push, email. SMS uniquement si le numero est en +33.'
+                    : 'Email + SMS (si numero +33). Coordonnees de paiement incluses dans le message.'}
                 </p>
               </div>
               <button
@@ -1544,70 +1603,162 @@ export default function AdminDossiersTarificationPage() {
               </button>
             </div>
 
-            <div className="grid gap-3 md:grid-cols-2">
-              <div className="space-y-2">
-                <label className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  Recherche utilisateur
-                </label>
-                <input
-                  type="text"
-                  value={manualUserFilter}
-                  onChange={(e) => setManualUserFilter(e.target.value)}
-                  placeholder="Nom, email, téléphone, rôle…"
-                  className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
-                />
-              </div>
-              <div className="space-y-2">
-                <label className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Utilisateur</label>
-                <select
-                  value={selectedUserId}
-                  onChange={(e) => setSelectedUserId(e.target.value)}
-                  className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
-                >
-                  <option value="">-- Sélectionner --</option>
-                  {filteredUsers.map((u: any) => {
-                    const userId = String(u._id || u.id || '');
-                    const label = [u.firstName, u.lastName].filter(Boolean).join(' ').trim() || u.email || userId;
-                    return (
-                      <option key={userId} value={userId}>
-                        {label} {u.email ? `- ${u.email}` : ''} {u.role ? `(${u.role})` : ''}
-                      </option>
-                    );
-                  })}
-                </select>
-              </div>
+            {/* Toggle mode */}
+            <div className="mb-4 flex rounded-lg border border-border overflow-hidden text-sm font-semibold">
+              <button
+                type="button"
+                onClick={() => setManualMode('compte')}
+                className={`flex-1 py-2 transition-colors ${manualMode === 'compte' ? 'bg-orange-500 text-white' : 'bg-background text-foreground hover:bg-muted/50'}`}
+              >
+                Utilisateur existant
+              </button>
+              <button
+                type="button"
+                onClick={() => setManualMode('guest')}
+                className={`flex-1 py-2 transition-colors border-l border-border ${manualMode === 'guest' ? 'bg-orange-500 text-white' : 'bg-background text-foreground hover:bg-muted/50'}`}
+              >
+                Hors compte
+              </button>
             </div>
 
-            <div className="mt-3 grid gap-3 md:grid-cols-3">
-              <div className="space-y-2 md:col-span-2">
-                <label className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Motif *</label>
-                <textarea
-                  value={manualMotif}
-                  onChange={(e) => setManualMotif(e.target.value)}
-                  rows={4}
-                  placeholder="Ex : Merci de régulariser la tarification pour prise en charge administrative…"
-                  className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
-                />
-              </div>
-              <div className="space-y-2">
-                <label className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  Montant (optionnel)
-                </label>
-                <input
-                  type="text"
-                  value={manualAmount}
-                  onChange={(e) => setManualAmount(e.target.value)}
-                  placeholder="Ex : 250"
-                  className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
-                />
-              </div>
-            </div>
+            {manualMode === 'compte' ? (
+              <>
+                <div className="grid gap-3 md:grid-cols-2">
+                  <div className="space-y-2">
+                    <label className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Recherche utilisateur
+                    </label>
+                    <input
+                      type="text"
+                      value={manualUserFilter}
+                      onChange={(e) => setManualUserFilter(e.target.value)}
+                      placeholder="Nom, email, telephone, role…"
+                      className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <label className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Utilisateur</label>
+                    <select
+                      value={selectedUserId}
+                      onChange={(e) => setSelectedUserId(e.target.value)}
+                      className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
+                    >
+                      <option value="">-- Selectionner --</option>
+                      {filteredUsers.map((u: any) => {
+                        const userId = String(u._id || u.id || '');
+                        const label = [u.firstName, u.lastName].filter(Boolean).join(' ').trim() || u.email || userId;
+                        return (
+                          <option key={userId} value={userId}>
+                            {label} {u.email ? `- ${u.email}` : ''} {u.role ? `(${u.role})` : ''}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                </div>
+                <div className="mt-3 grid gap-3 md:grid-cols-3">
+                  <div className="space-y-2 md:col-span-2">
+                    <label className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Motif *</label>
+                    <textarea
+                      value={manualMotif}
+                      onChange={(e) => setManualMotif(e.target.value)}
+                      rows={4}
+                      placeholder="Ex : Merci de regulariser la tarification pour prise en charge administrative…"
+                      className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <label className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Montant (optionnel)
+                    </label>
+                    <input
+                      type="text"
+                      value={manualAmount}
+                      onChange={(e) => setManualAmount(e.target.value)}
+                      placeholder="Ex : 250"
+                      className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
+                    />
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="grid gap-3 md:grid-cols-2">
+                  <div className="space-y-2">
+                    <label className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Nom *</label>
+                    <input
+                      type="text"
+                      value={guestNom}
+                      onChange={(e) => setGuestNom(e.target.value)}
+                      placeholder="Nom et prenom du destinataire"
+                      className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <label className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Email *</label>
+                    <input
+                      type="email"
+                      value={guestEmail}
+                      onChange={(e) => setGuestEmail(e.target.value)}
+                      placeholder="email@exemple.com"
+                      className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
+                    />
+                  </div>
+                </div>
+                <div className="mt-3 grid gap-3 md:grid-cols-3">
+                  <div className="space-y-2">
+                    <label className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Telephone (optionnel)
+                    </label>
+                    <input
+                      type="tel"
+                      value={guestPhone}
+                      onChange={(e) => setGuestPhone(e.target.value)}
+                      placeholder="+33 6 …"
+                      className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <label className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Montant (optionnel)
+                    </label>
+                    <input
+                      type="text"
+                      value={manualAmount}
+                      onChange={(e) => setManualAmount(e.target.value)}
+                      placeholder="Ex : 250"
+                      className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
+                    />
+                  </div>
+                  <div className="space-y-2 md:col-span-3">
+                    <label className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">Motif *</label>
+                    <textarea
+                      value={manualMotif}
+                      onChange={(e) => setManualMotif(e.target.value)}
+                      rows={3}
+                      placeholder="Ex : Consultation juridique OQTF du 04/12/2026"
+                      className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm"
+                    />
+                  </div>
+                </div>
+                <div className="mt-3 rounded-lg border border-orange-200 bg-orange-50 px-3 py-2.5 text-xs text-orange-900 space-y-1">
+                  <p className="font-semibold">Coordonnees de paiement incluses dans l'email :</p>
+                  <p><strong>WERO</strong> : +33 7 68 03 33 58</p>
+                  <p><strong>PayPal</strong> : wadepaw@gmail.com</p>
+                  <p><strong>Virement</strong> : FR76 3000 4012 1800 0014 7080 247</p>
+                </div>
+              </>
+            )}
 
             <div className="mt-4 flex flex-wrap justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => setShowManualTarificationModal(false)}>
                 Annuler
               </Button>
-              <Button type="button" disabled={manualSending} onClick={() => void handleManualNotify()}>
+              <Button
+                type="button"
+                disabled={manualSending}
+                onClick={() => void (manualMode === 'compte' ? handleManualNotify() : handleGuestNotify())}
+              >
                 {manualSending ? 'Envoi…' : 'Envoyer'}
               </Button>
             </div>
