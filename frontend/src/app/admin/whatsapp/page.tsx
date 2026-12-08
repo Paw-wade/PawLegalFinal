@@ -47,6 +47,66 @@ import {
 } from 'lucide-react';
 
 // ─────────────────────────────────────────────
+// Templates Meta approuves (messages proactifs Business Initiated)
+// ─────────────────────────────────────────────
+
+const WA_TEMPLATES: {
+  name: string;
+  label: string;
+  description: string;
+  body: string;
+  params: { key: string; label: string }[];
+}[] = [
+  {
+    name: 'oqtf_urgence_confirme',
+    label: 'Urgence OQTF',
+    description: 'Confirme la prise en charge urgente d\'un dossier OQTF.',
+    body: 'Bonjour {{1}}, nous confirmons la prise en charge urgente de votre dossier OQTF. Notre equipe Ada Papers vous contactera tres prochainement.',
+    params: [{ key: 'prenom', label: 'Prenom du client' }],
+  },
+  {
+    name: 'dossier_status_changed',
+    label: 'Mise a jour dossier',
+    description: 'Informe le client d\'un changement de statut sur son dossier.',
+    body: 'Bonjour {{1}}, le statut de votre dossier "{{2}}" a ete mis a jour : {{3}}.',
+    params: [
+      { key: 'prenom', label: 'Prenom du client' },
+      { key: 'titre', label: 'Titre du dossier' },
+      { key: 'statut', label: 'Nouveau statut' },
+    ],
+  },
+  {
+    name: 'rdv_rappel_2h',
+    label: 'Rappel RDV',
+    description: 'Rappel de rendez-vous (envoi 2h avant).',
+    body: 'Bonjour {{1}}, rappel : vous avez un rendez-vous avec Ada Papers le {{2}} a {{3}}.',
+    params: [
+      { key: 'prenom', label: 'Prenom du client' },
+      { key: 'date', label: 'Date du RDV' },
+      { key: 'heure', label: 'Heure du RDV' },
+    ],
+  },
+  {
+    name: 'document_manquant_relance',
+    label: 'Document manquant',
+    description: 'Relance pour un document absent du dossier.',
+    body: 'Bonjour {{1}}, un document est manquant pour votre dossier : {{2}} (ref : {{3}}). Merci de le deposer au plus vite.',
+    params: [
+      { key: 'prenom', label: 'Prenom du client' },
+      { key: 'document', label: 'Nom du document' },
+      { key: 'ref', label: 'Reference dossier' },
+    ],
+  },
+  {
+    name: 'creneau_disponible',
+    label: 'Creneau disponible',
+    description: 'Informe qu\'un creneau de RDV s\'est libere.',
+    body: 'Bonjour {{1}}, un creneau de rendez-vous vient de se liberer chez Ada Papers. Souhaitez-vous le reserver ? Repondez a ce message.',
+    params: [{ key: 'nom', label: 'Nom du contact' }],
+  },
+];
+
+// ─────────────────────────────────────────────
 // Helpers
 // ─────────────────────────────────────────────
 
@@ -151,7 +211,8 @@ export default function AdminWhatsAppPage() {
   const [linkClientId, setLinkClientId] = useState('');
   const [showProactiveModal, setShowProactiveModal] = useState(false);
   const [proactivePhone, setProactivePhone] = useState('');
-  const [proactiveText, setProactiveText] = useState('');
+  const [proactiveTemplate, setProactiveTemplate] = useState('');
+  const [proactiveParams, setProactiveParams] = useState<Record<string, string>>({});
   const [clientDossiers, setClientDossiers] = useState<any[]>([]);
   const [isRenamingContact, setIsRenamingContact] = useState(false);
   const [renameValue, setRenameValue] = useState('');
@@ -762,6 +823,8 @@ export default function AdminWhatsAppPage() {
     try {
       const fd0 = selectedConv?.dossierIds?.[0];
       const dossierId = fd0?._id || (typeof fd0 === 'string' ? fd0 : undefined);
+      const rawClientId = selectedConv?.clientId;
+      const forUserId = rawClientId?._id || (typeof rawClientId === 'string' ? rawClientId : undefined);
       await appointmentsAPI.createAppointment({
         nom: rdvForm.nom,
         prenom: rdvForm.prenom,
@@ -772,6 +835,7 @@ export default function AdminWhatsAppPage() {
         motif: rdvForm.motif,
         description: rdvForm.description,
         dossierId: dossierId || undefined,
+        forUserId: forUserId || undefined,
       } as any);
       setToast({ message: 'Rendez-vous cree avec succes', type: 'success' });
       setShowRdvModal(false);
@@ -893,14 +957,17 @@ export default function AdminWhatsAppPage() {
   }
 
   async function sendProactive() {
-    if (!proactivePhone.trim() || !proactiveText.trim()) return;
+    const tpl = WA_TEMPLATES.find((t) => t.name === proactiveTemplate);
+    if (!proactivePhone.trim() || !tpl) return;
+    const paramValues = tpl.params.map((p) => proactiveParams[p.key] || '');
     setIsSending(true);
     try {
-      const res = await whatsappAdminAPI.send(proactivePhone.trim(), proactiveText.trim());
-      setToast({ message: 'Message envoyé', type: 'success' });
+      const res = await whatsappAdminAPI.sendTemplate(proactivePhone.trim(), tpl.name, paramValues);
+      setToast({ message: 'Template envoye', type: 'success' });
       setShowProactiveModal(false);
       setProactivePhone('');
-      setProactiveText('');
+      setProactiveTemplate('');
+      setProactiveParams({});
       loadConversations();
       if (res.data.conversation) openConversation(res.data.conversation);
     } catch (err: any) {
@@ -1374,31 +1441,28 @@ export default function AdminWhatsAppPage() {
               </div>
             </div>
 
-            {/* Actions desktop (toutes les actions) */}
-            <div className="hidden md:flex gap-1 items-center shrink-0">
+            {/* ── Barre d'actions unifiee (toutes tailles) ── */}
+            <div className="flex gap-1 items-center shrink-0">
+
               {/* Assignation */}
               <div ref={assignDropdownRef} style={{ position: 'relative' }}>
                 <button
                   onClick={() => setShowAssignDropdown((v) => !v)}
-                  title="Assigner à un conseiller"
+                  title="Assigner a un conseiller"
                   style={{
-                    padding: '0.375rem 0.5rem',
-                    borderRadius: '0.375rem',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.25rem',
-                    fontSize: '0.7rem',
-                    fontWeight: 500,
+                    padding: '0.3rem 0.5rem', borderRadius: '0.375rem', display: 'flex', alignItems: 'center', gap: '0.25rem',
+                    fontSize: '0.7rem', fontWeight: 500, cursor: 'pointer',
                     border: selectedConv.assignedTo ? '1px solid #f97316' : '1px solid #d1d5db',
                     background: selectedConv.assignedTo ? '#fff7ed' : 'transparent',
                     color: selectedConv.assignedTo ? '#ea580c' : '#6b7280',
-                    cursor: 'pointer',
                   }}
                 >
-                  <User style={{ width: '0.875rem', height: '0.875rem' }} />
-                  {selectedConv.assignedTo
-                    ? `${selectedConv.assignedTo.prenom} ${(selectedConv.assignedTo.nom || '').charAt(0)}.`
-                    : 'Assigner'}
+                  <User style={{ width: '0.8rem', height: '0.8rem', flexShrink: 0 }} />
+                  <span className="hidden sm:inline">
+                    {selectedConv.assignedTo
+                      ? `${selectedConv.assignedTo.prenom} ${(selectedConv.assignedTo.nom || '').charAt(0)}.`
+                      : 'Assigner'}
+                  </span>
                 </button>
                 {showAssignDropdown && (
                   <div style={{
@@ -1406,24 +1470,17 @@ export default function AdminWhatsAppPage() {
                     background: '#ffffff', border: '1px solid #e5e7eb',
                     borderRadius: '0.5rem', boxShadow: '0 4px 16px rgba(0,0,0,0.12)', overflow: 'hidden',
                   }}>
-                    <button
-                      onClick={() => assignConversation(null)}
-                      style={{ width: '100%', textAlign: 'left', padding: '0.5rem 0.75rem', fontSize: '0.8rem', color: '#6b7280', background: 'none', border: 'none', cursor: 'pointer' }}
-                    >
-                      Non assigné
+                    <button onClick={() => assignConversation(null)} style={{ width: '100%', textAlign: 'left', padding: '0.5rem 0.75rem', fontSize: '0.8rem', color: '#6b7280', background: 'none', border: 'none', cursor: 'pointer' }}>
+                      Non assigne
                     </button>
                     {advisors.map((a: any) => (
-                      <button
-                        key={a._id}
-                        onClick={() => assignConversation(a._id)}
-                        style={{
-                          width: '100%', textAlign: 'left', padding: '0.5rem 0.75rem', fontSize: '0.8rem',
-                          fontWeight: selectedConv.assignedTo?._id === a._id ? 600 : 400,
-                          color: selectedConv.assignedTo?._id === a._id ? '#ea580c' : 'inherit',
-                          background: selectedConv.assignedTo?._id === a._id ? '#fff7ed' : 'none',
-                          border: 'none', cursor: 'pointer',
-                        }}
-                      >
+                      <button key={a._id} onClick={() => assignConversation(a._id)} style={{
+                        width: '100%', textAlign: 'left', padding: '0.5rem 0.75rem', fontSize: '0.8rem',
+                        fontWeight: selectedConv.assignedTo?._id === a._id ? 600 : 400,
+                        color: selectedConv.assignedTo?._id === a._id ? '#ea580c' : 'inherit',
+                        background: selectedConv.assignedTo?._id === a._id ? '#fff7ed' : 'none',
+                        border: 'none', cursor: 'pointer',
+                      }}>
                         {a.prenom} {a.nom}
                       </button>
                     ))}
@@ -1431,46 +1488,40 @@ export default function AdminWhatsAppPage() {
                 )}
               </div>
 
+              {/* Bot / Conseiller */}
               <button
                 onClick={toggleHumanMode}
-                title={selectedConv.humanMode ? 'Réactiver le bot' : 'Prendre la main (désactiver le bot)'}
+                title={selectedConv.humanMode ? 'Reactiver le bot' : 'Prendre la main'}
                 style={{
-                  padding: '0.375rem',
-                  borderRadius: '0.375rem',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.25rem',
-                  fontSize: '0.75rem',
-                  fontWeight: 500,
+                  padding: '0.3rem 0.5rem', borderRadius: '0.375rem', display: 'flex', alignItems: 'center', gap: '0.25rem',
+                  fontSize: '0.7rem', fontWeight: 500, cursor: 'pointer', transition: 'all 0.15s',
                   border: selectedConv.humanMode ? '1px solid #22c55e' : '1px solid #d1d5db',
                   background: selectedConv.humanMode ? '#f0fdf4' : 'transparent',
                   color: selectedConv.humanMode ? '#16a34a' : '#6b7280',
-                  cursor: 'pointer',
-                  transition: 'all 0.15s',
                 }}
               >
-                {selectedConv.humanMode ? (
-                  <><UserCheck style={{ width: '0.875rem', height: '0.875rem' }} /><span>Conseiller</span></>
-                ) : (
-                  <><Bot style={{ width: '0.875rem', height: '0.875rem' }} /><span>Bot</span></>
-                )}
+                {selectedConv.humanMode
+                  ? <><UserCheck style={{ width: '0.8rem', height: '0.8rem' }} /><span className="hidden sm:inline">Conseiller</span></>
+                  : <><Bot style={{ width: '0.8rem', height: '0.8rem' }} /><span className="hidden sm:inline">Bot</span></>
+                }
               </button>
+
               {/* Statut de suivi */}
               <div ref={statusDropdownRef} style={{ position: 'relative' }}>
                 <button
                   onClick={() => setShowStatusDropdown((v) => !v)}
                   title="Statut de suivi"
                   style={{
-                    padding: '0.3rem 0.5rem', borderRadius: '0.375rem', display: 'flex', alignItems: 'center',
-                    gap: '0.2rem', fontSize: '0.7rem', fontWeight: 500, cursor: 'pointer',
+                    padding: '0.3rem 0.5rem', borderRadius: '0.375rem', display: 'flex', alignItems: 'center', gap: '0.2rem',
+                    fontSize: '0.7rem', fontWeight: 500, cursor: 'pointer',
                     border: `1px solid ${FOLLOW_UP_STATUS[selectedConv.followUpStatus || 'none']?.color || '#9ca3af'}`,
                     background: FOLLOW_UP_STATUS[selectedConv.followUpStatus || 'none']?.bg || 'transparent',
                     color: FOLLOW_UP_STATUS[selectedConv.followUpStatus || 'none']?.color || '#6b7280',
                   }}
                 >
-                  <Tag style={{ width: '0.75rem', height: '0.75rem' }} />
-                  {FOLLOW_UP_STATUS[selectedConv.followUpStatus || 'none']?.label || 'Statut'}
-                  <ChevronDown style={{ width: '0.65rem', height: '0.65rem' }} />
+                  <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: FOLLOW_UP_STATUS[selectedConv.followUpStatus || 'none']?.color || '#9ca3af', flexShrink: 0 }} />
+                  <span className="hidden sm:inline">{FOLLOW_UP_STATUS[selectedConv.followUpStatus || 'none']?.label || 'Statut'}</span>
+                  <ChevronDown style={{ width: '0.6rem', height: '0.6rem' }} />
                 </button>
                 {showStatusDropdown && (
                   <div style={{
@@ -1479,16 +1530,12 @@ export default function AdminWhatsAppPage() {
                     borderRadius: '0.5rem', boxShadow: '0 4px 16px rgba(0,0,0,0.15)', overflow: 'hidden',
                   }}>
                     {Object.entries(FOLLOW_UP_STATUS).map(([k, v]) => (
-                      <button
-                        key={k}
-                        onClick={() => handleSetStatus(k)}
-                        style={{
-                          width: '100%', textAlign: 'left', padding: '0.45rem 0.75rem', fontSize: '0.78rem',
-                          color: v.color, fontWeight: selectedConv.followUpStatus === k ? 600 : 400,
-                          background: selectedConv.followUpStatus === k ? v.bg : 'none',
-                          border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem',
-                        }}
-                      >
+                      <button key={k} onClick={() => handleSetStatus(k)} style={{
+                        width: '100%', textAlign: 'left', padding: '0.45rem 0.75rem', fontSize: '0.78rem',
+                        color: v.color, fontWeight: selectedConv.followUpStatus === k ? 600 : 400,
+                        background: selectedConv.followUpStatus === k ? v.bg : 'none',
+                        border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem',
+                      }}>
                         <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: v.color, display: 'inline-block', flexShrink: 0 }} />
                         {v.label}
                       </button>
@@ -1497,291 +1544,90 @@ export default function AdminWhatsAppPage() {
                 )}
               </div>
 
-              {/* Rappel */}
-              <button
-                onClick={() => {
-                  if (selectedConv.reminderAt) {
-                    const d = new Date(selectedConv.reminderAt);
-                    setReminderDate(d.toISOString().slice(0, 16));
-                    setReminderNoteText(selectedConv.reminderNote || '');
-                  } else {
-                    setReminderDate('');
-                    setReminderNoteText('');
-                  }
-                  setShowReminderModal(true);
-                }}
-                title={selectedConv.reminderAt ? `Rappel: ${new Date(selectedConv.reminderAt).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : 'Poser un rappel'}
-                style={{
-                  padding: '0.375rem', borderRadius: '0.375rem', display: 'flex', alignItems: 'center',
-                  border: selectedConv.reminderAt ? '1px solid #f59e0b' : '1px solid #d1d5db',
-                  background: selectedConv.reminderAt && new Date(selectedConv.reminderAt) < new Date() ? '#fef2f2' : selectedConv.reminderAt ? '#fef3c7' : 'transparent',
-                  color: selectedConv.reminderAt && new Date(selectedConv.reminderAt) < new Date() ? '#dc2626' : selectedConv.reminderAt ? '#d97706' : '#6b7280',
-                  cursor: 'pointer',
-                }}
-              >
-                {selectedConv.reminderAt && new Date(selectedConv.reminderAt) < new Date()
-                  ? <BellOff style={{ width: '0.875rem', height: '0.875rem' }} />
-                  : <Bell style={{ width: '0.875rem', height: '0.875rem' }} />
-                }
-              </button>
-
-              {/* Recherche dans le fil */}
-              <button
-                onClick={() => { setShowMsgSearch((v) => !v); setMsgSearch(''); }}
-                title="Rechercher dans la conversation"
-                style={{
-                  padding: '0.375rem', borderRadius: '0.375rem', display: 'flex', alignItems: 'center',
-                  border: showMsgSearch ? '1px solid #3b82f6' : '1px solid #d1d5db',
-                  background: showMsgSearch ? '#eff6ff' : 'transparent',
-                  color: showMsgSearch ? '#2563eb' : '#6b7280', cursor: 'pointer',
-                }}
-              >
-                <SearchIcon style={{ width: '0.875rem', height: '0.875rem' }} />
-              </button>
-
-              {/* Pieces jointes */}
-              <button
-                onClick={() => setShowAttachmentsPanel((v) => !v)}
-                title="Pieces jointes"
-                style={{
-                  padding: '0.375rem', borderRadius: '0.375rem', display: 'flex', alignItems: 'center',
-                  border: showAttachmentsPanel ? '1px solid #e96d2b' : '1px solid #d1d5db',
-                  background: showAttachmentsPanel ? '#fff3ed' : 'transparent',
-                  color: showAttachmentsPanel ? '#e96d2b' : '#6b7280', cursor: 'pointer',
-                }}
-              >
-                <Paperclip style={{ width: '0.875rem', height: '0.875rem' }} />
-              </button>
-
-              {/* Fiche dossier */}
-              {selectedConv.dossierIds?.length > 0 && (
-                <button
-                  onClick={() => setShowDossierPanel((v) => !v)}
-                  title="Fiche dossier"
-                  style={{
-                    padding: '0.375rem', borderRadius: '0.375rem', display: 'flex', alignItems: 'center',
-                    border: showDossierPanel ? '1px solid #8b5cf6' : '1px solid #d1d5db',
-                    background: showDossierPanel ? '#f5f3ff' : 'transparent',
-                    color: showDossierPanel ? '#8b5cf6' : '#6b7280', cursor: 'pointer',
-                  }}
-                >
-                  <FileText style={{ width: '0.875rem', height: '0.875rem' }} />
-                </button>
-              )}
-
-              <button
-                onClick={openLinkModal}
-                className="p-1.5 rounded-md hover:bg-accent text-muted-foreground hover:text-foreground transition-colors"
-                title="Lier à un dossier / client"
-              >
-                <Link2 className="w-4 h-4" />
-              </button>
-              <a
-                href={`tel:+${selectedConv.phone.replace(/\D/g, '')}`}
-                className="p-1.5 rounded-md hover:bg-green-50 dark:hover:bg-green-900/20 text-muted-foreground hover:text-green-600 transition-colors"
-                title={`Appeler ${formatPhone(selectedConv.phone)}`}
-              >
-                <Phone className="w-4 h-4" />
-              </a>
-              {/* Actions rapides */}
+              {/* Menu "..." — toutes les autres actions */}
               <div ref={quickActionsRef} style={{ position: 'relative' }}>
                 <button
                   onClick={() => setShowQuickActions((v) => !v)}
-                  title="Actions rapides"
+                  title="Plus d'actions"
                   style={{
-                    padding: '0.375rem 0.5rem', borderRadius: '0.375rem', display: 'flex', alignItems: 'center', gap: '0.25rem',
-                    fontSize: '0.7rem', fontWeight: 500,
-                    border: showQuickActions ? '1px solid #e96d2b' : '1px solid #d1d5db',
-                    background: showQuickActions ? '#fff3ed' : 'transparent',
-                    color: showQuickActions ? '#e96d2b' : '#6b7280', cursor: 'pointer',
+                    padding: '0.3rem 0.4rem', borderRadius: '0.375rem', display: 'flex', alignItems: 'center',
+                    border: showQuickActions ? '1px solid #6b7280' : '1px solid #d1d5db',
+                    background: showQuickActions ? '#f3f4f6' : 'transparent',
+                    color: '#6b7280', cursor: 'pointer',
                   }}
                 >
-                  <Zap style={{ width: '0.875rem', height: '0.875rem' }} />
-                  <span>Actions</span>
+                  <MoreVertical style={{ width: '0.9rem', height: '0.9rem' }} />
                 </button>
                 {showQuickActions && (
                   <div style={{
-                    position: 'absolute', top: '110%', right: 0, zIndex: 50, minWidth: '190px',
+                    position: 'absolute', top: '110%', right: 0, zIndex: 100, minWidth: '210px',
                     background: '#ffffff', border: '1px solid #e5e7eb',
-                    borderRadius: '0.5rem', boxShadow: '0 4px 16px rgba(0,0,0,0.12)', overflow: 'hidden',
+                    borderRadius: '0.5rem', boxShadow: '0 8px 24px rgba(0,0,0,0.13)', overflow: 'hidden',
                   }}>
-                    <button onClick={openAppelModal} style={{ width: '100%', textAlign: 'left', padding: '0.6rem 0.85rem', fontSize: '0.8rem', color: '#16a34a', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.6rem', borderBottom: '1px solid #f3f4f6' }}>
-                      <Phone style={{ width: '0.9rem', height: '0.9rem', flexShrink: 0 }} />
+                    {/* Section: Messagerie */}
+                    <div style={{ padding: '0.3rem 0.6rem 0.15rem', fontSize: '0.65rem', fontWeight: 600, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Messagerie</div>
+                    <button onClick={() => { setShowQuickActions(false); setProactivePhone(selectedConv.phone); setProactiveTemplate(''); setProactiveParams({}); setShowProactiveModal(true); }} style={{ width: '100%', textAlign: 'left', padding: '0.5rem 0.75rem', fontSize: '0.8rem', color: '#16a34a', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                      <Zap style={{ width: '0.875rem', height: '0.875rem', flexShrink: 0 }} />
+                      Envoyer un template
+                    </button>
+                    <button onClick={() => { setShowQuickActions(false); setShowNoteInput((v) => !v); setReplyingTo(null); }} style={{ width: '100%', textAlign: 'left', padding: '0.5rem 0.75rem', fontSize: '0.8rem', color: showNoteInput ? '#d97706' : '#6b7280', background: showNoteInput ? '#fefce8' : 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                      <StickyNote style={{ width: '0.875rem', height: '0.875rem', flexShrink: 0 }} />
+                      {showNoteInput ? 'Annuler note' : 'Note interne'}
+                    </button>
+                    {/* Section: Agenda */}
+                    <div style={{ borderTop: '1px solid #f3f4f6', padding: '0.3rem 0.6rem 0.15rem', fontSize: '0.65rem', fontWeight: 600, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Agenda</div>
+                    <button onClick={() => { setShowQuickActions(false); openAppelModal(); }} style={{ width: '100%', textAlign: 'left', padding: '0.5rem 0.75rem', fontSize: '0.8rem', color: '#6b7280', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                      <Phone style={{ width: '0.875rem', height: '0.875rem', flexShrink: 0 }} />
                       Planifier un appel
                     </button>
-                    <button onClick={openRdvModal} style={{ width: '100%', textAlign: 'left', padding: '0.6rem 0.85rem', fontSize: '0.8rem', color: '#1d4ed8', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.6rem', borderBottom: '1px solid #f3f4f6' }}>
-                      <Calendar style={{ width: '0.9rem', height: '0.9rem', flexShrink: 0 }} />
-                      Creer un rendez-vous
+                    <button onClick={() => { setShowQuickActions(false); openRdvModal(); }} style={{ width: '100%', textAlign: 'left', padding: '0.5rem 0.75rem', fontSize: '0.8rem', color: '#1d4ed8', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                      <Calendar style={{ width: '0.875rem', height: '0.875rem', flexShrink: 0 }} />
+                      Rendez-vous
                     </button>
-                    <button onClick={openTaskModal} style={{ width: '100%', textAlign: 'left', padding: '0.6rem 0.85rem', fontSize: '0.8rem', color: '#d97706', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.6rem', borderBottom: '1px solid #f3f4f6' }}>
-                      <ListTodo style={{ width: '0.9rem', height: '0.9rem', flexShrink: 0 }} />
+                    <button onClick={() => { setShowQuickActions(false); openTaskModal(); }} style={{ width: '100%', textAlign: 'left', padding: '0.5rem 0.75rem', fontSize: '0.8rem', color: '#d97706', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                      <ListTodo style={{ width: '0.875rem', height: '0.875rem', flexShrink: 0 }} />
                       Creer une tache
                     </button>
-                    <button onClick={openDossierModal} style={{ width: '100%', textAlign: 'left', padding: '0.6rem 0.85rem', fontSize: '0.8rem', color: '#7c3aed', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                      <FolderPlus style={{ width: '0.9rem', height: '0.9rem', flexShrink: 0 }} />
+                    <button onClick={() => { setShowQuickActions(false); openDossierModal(); }} style={{ width: '100%', textAlign: 'left', padding: '0.5rem 0.75rem', fontSize: '0.8rem', color: '#7c3aed', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                      <FolderPlus style={{ width: '0.875rem', height: '0.875rem', flexShrink: 0 }} />
                       Creer un dossier
                     </button>
-                  </div>
-                )}
-              </div>
-              <button
-                onClick={() => deleteConversation(selectedConv._id)}
-                className="p-1.5 rounded-md hover:bg-red-50 dark:hover:bg-red-900/20 text-muted-foreground hover:text-red-600 transition-colors"
-                title="Supprimer"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Actions mobiles (3 boutons + menu "plus") */}
-            <div className="flex md:hidden gap-1 items-center shrink-0">
-              {/* Bouton appel direct */}
-              <a
-                href={`tel:+${selectedConv.phone.replace(/\D/g, '')}`}
-                title={`Appeler ${formatPhone(selectedConv.phone)}`}
-                style={{
-                  padding: '0.375rem', borderRadius: '0.375rem', display: 'flex', alignItems: 'center',
-                  border: '1px solid #16a34a', background: '#f0fdf4', color: '#16a34a', textDecoration: 'none',
-                }}
-              >
-                <Phone style={{ width: '1rem', height: '1rem' }} />
-              </a>
-              {/* Actions rapides mobile */}
-              <div ref={mobileQuickActionsRef} style={{ position: 'relative' }}>
-                <button
-                  onClick={() => { setShowMobileQuickActions((v) => !v); setShowMobileMore(false); }}
-                  title="Actions rapides"
-                  style={{
-                    padding: '0.375rem', borderRadius: '0.375rem', display: 'flex', alignItems: 'center',
-                    border: showMobileQuickActions ? '1px solid #e96d2b' : '1px solid #d1d5db',
-                    background: showMobileQuickActions ? '#fff3ed' : 'transparent',
-                    color: showMobileQuickActions ? '#e96d2b' : '#6b7280', cursor: 'pointer',
-                  }}
-                >
-                  <Zap style={{ width: '1rem', height: '1rem' }} />
-                </button>
-                {showMobileQuickActions && (
-                  <div style={{
-                    position: 'absolute', top: '110%', right: 0, zIndex: 100, minWidth: '190px',
-                    background: '#ffffff', border: '1px solid #e5e7eb',
-                    borderRadius: '0.5rem', boxShadow: '0 8px 24px rgba(0,0,0,0.15)', overflow: 'hidden',
-                  }}>
-                    <button onClick={openAppelModal} style={{ width: '100%', textAlign: 'left', padding: '0.65rem 0.9rem', fontSize: '0.82rem', color: '#16a34a', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.6rem', borderBottom: '1px solid #f3f4f6' }}>
-                      <Phone style={{ width: '0.9rem', height: '0.9rem', flexShrink: 0 }} />
-                      Planifier un appel
-                    </button>
-                    <button onClick={openRdvModal} style={{ width: '100%', textAlign: 'left', padding: '0.65rem 0.9rem', fontSize: '0.82rem', color: '#1d4ed8', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.6rem', borderBottom: '1px solid #f3f4f6' }}>
-                      <Calendar style={{ width: '0.9rem', height: '0.9rem', flexShrink: 0 }} />
-                      Creer un rendez-vous
-                    </button>
-                    <button onClick={openTaskModal} style={{ width: '100%', textAlign: 'left', padding: '0.65rem 0.9rem', fontSize: '0.82rem', color: '#d97706', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.6rem', borderBottom: '1px solid #f3f4f6' }}>
-                      <ListTodo style={{ width: '0.9rem', height: '0.9rem', flexShrink: 0 }} />
-                      Creer une tache
-                    </button>
-                    <button onClick={openDossierModal} style={{ width: '100%', textAlign: 'left', padding: '0.65rem 0.9rem', fontSize: '0.82rem', color: '#7c3aed', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                      <FolderPlus style={{ width: '0.9rem', height: '0.9rem', flexShrink: 0 }} />
-                      Creer un dossier
-                    </button>
-                  </div>
-                )}
-              </div>
-              {/* Bot/Conseiller icone seulement */}
-              <button
-                onClick={toggleHumanMode}
-                title={selectedConv.humanMode ? 'Réactiver le bot' : 'Prendre la main'}
-                style={{
-                  padding: '0.375rem',
-                  borderRadius: '0.375rem',
-                  display: 'flex', alignItems: 'center',
-                  border: selectedConv.humanMode ? '1px solid #22c55e' : '1px solid #d1d5db',
-                  background: selectedConv.humanMode ? '#f0fdf4' : 'transparent',
-                  color: selectedConv.humanMode ? '#16a34a' : '#6b7280',
-                  cursor: 'pointer',
-                }}
-              >
-                {selectedConv.humanMode
-                  ? <UserCheck style={{ width: '1rem', height: '1rem' }} />
-                  : <Bot style={{ width: '1rem', height: '1rem' }} />
-                }
-              </button>
-
-              {/* Recherche */}
-              <button
-                onClick={() => { setShowMsgSearch((v) => !v); setMsgSearch(''); }}
-                title="Rechercher"
-                style={{
-                  padding: '0.375rem', borderRadius: '0.375rem', display: 'flex', alignItems: 'center',
-                  border: showMsgSearch ? '1px solid #3b82f6' : '1px solid #d1d5db',
-                  background: showMsgSearch ? '#eff6ff' : 'transparent',
-                  color: showMsgSearch ? '#2563eb' : '#6b7280', cursor: 'pointer',
-                }}
-              >
-                <SearchIcon style={{ width: '1rem', height: '1rem' }} />
-              </button>
-
-              {/* Menu plus (mobile) */}
-              <div ref={mobileMoreRef} style={{ position: 'relative' }}>
-                <button
-                  onClick={() => setShowMobileMore((v) => !v)}
-                  style={{
-                    padding: '0.375rem', borderRadius: '0.375rem', display: 'flex', alignItems: 'center',
-                    border: showMobileMore ? '1px solid #6b7280' : '1px solid #d1d5db',
-                    background: showMobileMore ? '#f3f4f6' : 'transparent',
-                    color: '#6b7280', cursor: 'pointer',
-                  }}
-                  title="Plus d'actions"
-                >
-                  <MoreVertical style={{ width: '1rem', height: '1rem' }} />
-                </button>
-                {showMobileMore && (
-                  <div style={{
-                    position: 'absolute', top: '110%', right: 0, zIndex: 100, minWidth: '200px',
-                    background: '#ffffff', border: '1px solid #e5e7eb',
-                    borderRadius: '0.5rem', boxShadow: '0 8px 24px rgba(0,0,0,0.15)', overflow: 'hidden',
-                  }}>
-                    {/* Statut */}
-                    <div style={{ borderBottom: '1px solid #f3f4f6', padding: '0.3rem 0' }}>
-                      {Object.entries(FOLLOW_UP_STATUS).map(([k, v]) => (
-                        <button key={k} onClick={() => { handleSetStatus(k); setShowMobileMore(false); }} style={{
-                          width: '100%', textAlign: 'left', padding: '0.45rem 0.75rem', fontSize: '0.78rem',
-                          color: v.color, fontWeight: (selectedConv.followUpStatus || 'none') === k ? 600 : 400,
-                          background: (selectedConv.followUpStatus || 'none') === k ? v.bg : 'none',
-                          border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem',
-                        }}>
-                          <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: v.color, flexShrink: 0 }} />
-                          {v.label}
-                        </button>
-                      ))}
-                    </div>
-                    {/* Rappel */}
-                    <button onClick={() => {
-                      setShowMobileMore(false);
-                      if (selectedConv.reminderAt) { setReminderDate(new Date(selectedConv.reminderAt).toISOString().slice(0, 16)); setReminderNoteText(selectedConv.reminderNote || ''); } else { setReminderDate(''); setReminderNoteText(''); }
-                      setShowReminderModal(true);
-                    }} style={{ width: '100%', textAlign: 'left', padding: '0.5rem 0.75rem', fontSize: '0.8rem', color: selectedConv.reminderAt ? '#d97706' : '#6b7280', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                      <Bell style={{ width: '0.875rem', height: '0.875rem' }} />
+                    {/* Section: Outils */}
+                    <div style={{ borderTop: '1px solid #f3f4f6', padding: '0.3rem 0.6rem 0.15rem', fontSize: '0.65rem', fontWeight: 600, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Outils</div>
+                    <button onClick={() => { setShowQuickActions(false); if (selectedConv.reminderAt) { setReminderDate(new Date(selectedConv.reminderAt).toISOString().slice(0, 16)); setReminderNoteText(selectedConv.reminderNote || ''); } else { setReminderDate(''); setReminderNoteText(''); } setShowReminderModal(true); }} style={{ width: '100%', textAlign: 'left', padding: '0.5rem 0.75rem', fontSize: '0.8rem', color: selectedConv.reminderAt ? '#d97706' : '#6b7280', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                      <Bell style={{ width: '0.875rem', height: '0.875rem', flexShrink: 0 }} />
                       {selectedConv.reminderAt ? 'Modifier le rappel' : 'Poser un rappel'}
+                      {selectedConv.reminderAt && <span style={{ marginLeft: 'auto', fontSize: '0.7rem', color: '#d97706' }}>{new Date(selectedConv.reminderAt).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>}
                     </button>
-                    {/* Assigner */}
-                    <button onClick={() => { setShowMobileMore(false); setShowAssignDropdown(true); }} style={{ width: '100%', textAlign: 'left', padding: '0.5rem 0.75rem', fontSize: '0.8rem', color: '#6b7280', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                      <User style={{ width: '0.875rem', height: '0.875rem' }} />
-                      {selectedConv.assignedTo ? `Assigné: ${selectedConv.assignedTo.prenom}` : 'Assigner'}
+                    <button onClick={() => { setShowQuickActions(false); setShowMsgSearch((v) => !v); setMsgSearch(''); }} style={{ width: '100%', textAlign: 'left', padding: '0.5rem 0.75rem', fontSize: '0.8rem', color: showMsgSearch ? '#2563eb' : '#6b7280', background: showMsgSearch ? '#eff6ff' : 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                      <SearchIcon style={{ width: '0.875rem', height: '0.875rem', flexShrink: 0 }} />
+                      Rechercher
                     </button>
-                    {/* Lier dossier */}
-                    <button onClick={() => { setShowMobileMore(false); openLinkModal(); }} style={{ width: '100%', textAlign: 'left', padding: '0.5rem 0.75rem', fontSize: '0.8rem', color: '#6b7280', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                      <Link2 style={{ width: '0.875rem', height: '0.875rem' }} />
-                      Lier à un dossier
+                    <button onClick={() => { setShowQuickActions(false); setShowAttachmentsPanel((v) => !v); }} style={{ width: '100%', textAlign: 'left', padding: '0.5rem 0.75rem', fontSize: '0.8rem', color: showAttachmentsPanel ? '#e96d2b' : '#6b7280', background: showAttachmentsPanel ? '#fff3ed' : 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                      <Paperclip style={{ width: '0.875rem', height: '0.875rem', flexShrink: 0 }} />
+                      Pieces jointes
                     </button>
-                    {/* Note interne */}
-                    <button onClick={() => { setShowMobileMore(false); setShowNoteInput((v) => !v); setReplyingTo(null); }} style={{ width: '100%', textAlign: 'left', padding: '0.5rem 0.75rem', fontSize: '0.8rem', color: showNoteInput ? '#d97706' : '#6b7280', background: showNoteInput ? '#fefce8' : 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                      <StickyNote style={{ width: '0.875rem', height: '0.875rem' }} />
-                      {showNoteInput ? 'Annuler note interne' : 'Note interne'}
+                    {selectedConv.dossierIds?.length > 0 && (
+                      <button onClick={() => { setShowQuickActions(false); setShowDossierPanel((v) => !v); }} style={{ width: '100%', textAlign: 'left', padding: '0.5rem 0.75rem', fontSize: '0.8rem', color: showDossierPanel ? '#8b5cf6' : '#6b7280', background: showDossierPanel ? '#f5f3ff' : 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                        <FileText style={{ width: '0.875rem', height: '0.875rem', flexShrink: 0 }} />
+                        Fiche dossier
+                      </button>
+                    )}
+                    <button onClick={() => { setShowQuickActions(false); openLinkModal(); }} style={{ width: '100%', textAlign: 'left', padding: '0.5rem 0.75rem', fontSize: '0.8rem', color: '#6b7280', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                      <Link2 style={{ width: '0.875rem', height: '0.875rem', flexShrink: 0 }} />
+                      Lier a un dossier
                     </button>
+                    <a href={`tel:+${selectedConv.phone.replace(/\D/g, '')}`} style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', width: '100%', padding: '0.5rem 0.75rem', fontSize: '0.8rem', color: '#16a34a', background: 'none', textDecoration: 'none' }}>
+                      <Phone style={{ width: '0.875rem', height: '0.875rem', flexShrink: 0 }} />
+                      Appeler
+                    </a>
                     {/* Supprimer */}
-                    <button onClick={() => { setShowMobileMore(false); deleteConversation(selectedConv._id); }} style={{ width: '100%', textAlign: 'left', padding: '0.5rem 0.75rem', fontSize: '0.8rem', color: '#dc2626', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                      <Trash2 style={{ width: '0.875rem', height: '0.875rem' }} />
-                      Supprimer
-                    </button>
+                    <div style={{ borderTop: '1px solid #f3f4f6' }}>
+                      <button onClick={() => { setShowQuickActions(false); deleteConversation(selectedConv._id); }} style={{ width: '100%', textAlign: 'left', padding: '0.5rem 0.75rem', fontSize: '0.8rem', color: '#dc2626', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                        <Trash2 style={{ width: '0.875rem', height: '0.875rem', flexShrink: 0 }} />
+                        Supprimer
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -2918,25 +2764,26 @@ export default function AdminWhatsAppPage() {
         </div>
       )}
 
-      {/* ── Modal : message proactif ── */}
+      {/* ── Modal : message proactif (templates Meta approuves) ── */}
       {showProactiveModal && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-background rounded-lg shadow-xl w-full max-w-md p-6">
+          <div className="bg-background rounded-lg shadow-xl w-full max-w-lg p-6 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-4">
               <h2 className="font-semibold text-base flex items-center gap-2">
                 <Send className="w-4 h-4 text-green-500" />
                 Nouveau message WhatsApp
               </h2>
-              <button onClick={() => setShowProactiveModal(false)} className="text-muted-foreground hover:text-foreground">
+              <button onClick={() => { setShowProactiveModal(false); setProactiveTemplate(''); setProactiveParams({}); }} className="text-muted-foreground hover:text-foreground">
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="space-y-4">
+            <div className="space-y-5">
+              {/* Numero */}
               <div>
                 <label className="text-sm font-medium block mb-1">
-                  Numéro de téléphone
-                  <span className="text-muted-foreground font-normal ml-1">(format international, ex: 33612345678)</span>
+                  Numero de telephone
+                  <span className="text-muted-foreground font-normal ml-1">(format international, ex : 33612345678)</span>
                 </label>
                 <input
                   type="text"
@@ -2947,32 +2794,67 @@ export default function AdminWhatsAppPage() {
                 />
               </div>
 
+              {/* Selection du template */}
               <div>
-                <label className="text-sm font-medium block mb-1">Message</label>
-                <textarea
-                  value={proactiveText}
-                  onChange={(e) => setProactiveText(e.target.value)}
-                  rows={4}
-                  placeholder="Votre message…"
-                  className="w-full border border-input rounded-md px-3 py-2 text-sm bg-background resize-none focus:outline-none focus:ring-2 focus:ring-ring"
-                />
+                <label className="text-sm font-medium block mb-2">Modele approuve par Meta</label>
+                <div className="space-y-2">
+                  {WA_TEMPLATES.map((tpl) => {
+                    const selected = proactiveTemplate === tpl.name;
+                    return (
+                      <button
+                        key={tpl.name}
+                        type="button"
+                        onClick={() => { setProactiveTemplate(tpl.name); setProactiveParams({}); }}
+                        className={`w-full text-left rounded-md border px-4 py-3 transition-colors ${selected ? 'border-green-500 bg-green-50 dark:bg-green-900/20' : 'border-input hover:bg-accent'}`}
+                      >
+                        <div className="flex items-center gap-2 mb-0.5">
+                          <span className="text-sm font-medium">{tpl.label}</span>
+                          {selected && <Check className="w-3.5 h-3.5 text-green-500 ml-auto" />}
+                        </div>
+                        <p className="text-xs text-muted-foreground">{tpl.description}</p>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
-              <div className="text-xs text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 rounded p-2">
-                ⚠️ WhatsApp n'autorise les messages proactifs que via des modèles approuvés (Business Initiated). Ce message ne sera délivré que si le client vous a contacté dans les dernières 24h, ou si vous utilisez un modèle approuvé.
-              </div>
+              {/* Champs variables du template selectionne */}
+              {proactiveTemplate && (() => {
+                const tpl = WA_TEMPLATES.find((t) => t.name === proactiveTemplate)!;
+                const preview = tpl.params.reduce((s, p, i) => s.replace(`{{${i + 1}}}`, proactiveParams[p.key] || `{{${i + 1}}}`), tpl.body);
+                return (
+                  <div className="space-y-3">
+                    <div className="text-sm font-medium">Variables du modele</div>
+                    {tpl.params.map((p) => (
+                      <div key={p.key}>
+                        <label className="text-xs text-muted-foreground block mb-1">{p.label}</label>
+                        <input
+                          type="text"
+                          value={proactiveParams[p.key] || ''}
+                          onChange={(e) => setProactiveParams((prev) => ({ ...prev, [p.key]: e.target.value }))}
+                          className="w-full border border-input rounded-md px-3 py-2 text-sm bg-background focus:outline-none focus:ring-2 focus:ring-ring"
+                        />
+                      </div>
+                    ))}
+                    <div className="rounded-md bg-muted/50 border border-border px-3 py-2 text-xs text-muted-foreground leading-relaxed">
+                      <span className="font-medium text-foreground block mb-1">Apercu :</span>
+                      {preview}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
 
             <div className="flex justify-end gap-2 mt-6">
               <button
-                onClick={() => setShowProactiveModal(false)}
+                onClick={() => { setShowProactiveModal(false); setProactiveTemplate(''); setProactiveParams({}); }}
                 className="px-4 py-2 text-sm border border-input rounded-md hover:bg-accent transition-colors"
               >
                 Annuler
               </button>
               <button
                 onClick={sendProactive}
-                disabled={isSending || !proactivePhone.trim() || !proactiveText.trim()}
+                disabled={isSending || !proactivePhone.trim() || !proactiveTemplate}
                 className="px-4 py-2 text-sm bg-green-500 text-white rounded-md hover:bg-green-600 disabled:opacity-50 transition-colors flex items-center gap-2"
               >
                 {isSending ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}

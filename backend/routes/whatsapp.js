@@ -5,6 +5,68 @@ const jwt = require('jsonwebtoken');
 const WhatsappConversation = require('../models/WhatsappConversation');
 const { sendMessage, handleIncomingMessage } = require('../services/whatsappService');
 
+// ─────────────────────────────────────────────
+// RDV Quick Reply : Accepter / Refuser
+// ─────────────────────────────────────────────
+
+async function handleRdvQuickReply(from, rdvId, isAccept, conv) {
+  try {
+    const RendezVous = require('../models/RendezVous');
+    const Notification = require('../models/Notification');
+    const User = require('../models/User');
+
+    const rdv = await RendezVous.findById(rdvId);
+    if (!rdv || !rdv.proposeParAdmin || !rdv.attenteReponseClient) {
+      await sendMessage(from, 'Ce rendez-vous n\'est plus en attente de reponse ou est introuvable. Tapez *0* pour le menu.', conv);
+      return;
+    }
+
+    if (isAccept) {
+      rdv.statut = 'confirme';
+      rdv.attenteReponseClient = false;
+    } else {
+      rdv.statut = 'annule';
+      rdv.attenteReponseClient = false;
+      rdv.declinedByClient = true;
+      rdv.motifRefusClient = 'Refuse via WhatsApp';
+    }
+    await rdv.save();
+
+    const dateLabel = new Date(rdv.date).toLocaleDateString('fr-FR', {
+      weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+    });
+
+    const clientReply = isAccept
+      ? `Rendez-vous confirme pour le ${dateLabel} a ${rdv.heure}. A bientot chez Ada Papers ! Tapez *0* pour le menu.`
+      : `Votre rendez-vous du ${dateLabel} a ${rdv.heure} a ete refuse. Notre equipe vous recontactera prochainement. Tapez *0* pour le menu.`;
+
+    await sendMessage(from, clientReply, conv);
+
+    // Notification in-app pour les admins
+    const admins = await User.find({ role: { $in: ['admin', 'superadmin'] }, isActive: { $ne: false } }).select('_id').lean();
+    const clientName = rdv.prenom ? `${rdv.prenom} ${rdv.nom || ''}`.trim() : (conv.contactName || from);
+    const notifMsg = isAccept
+      ? `${clientName} a accepte le rendez-vous du ${dateLabel} a ${rdv.heure} via WhatsApp.`
+      : `${clientName} a refuse le rendez-vous du ${dateLabel} a ${rdv.heure} via WhatsApp.`;
+
+    const notifDocs = admins.map((admin) => ({
+      user: admin._id,
+      type: isAccept ? 'appointment_confirmed' : 'appointment_cancelled',
+      titre: isAccept ? 'Rendez-vous accepte (WhatsApp)' : 'Rendez-vous refuse (WhatsApp)',
+      message: notifMsg,
+      lien: '/admin/rendez-vous',
+      lue: false,
+      metadata: { appointmentId: rdv._id.toString(), source: 'whatsapp' },
+    }));
+    await Notification.insertManyWithPush(notifDocs);
+  } catch (err) {
+    console.error('[WhatsApp] handleRdvQuickReply:', err.message);
+    try {
+      await sendMessage(from, 'Une erreur est survenue. Contactez Ada Papers directement.', conv);
+    } catch (_) { /* ignore */ }
+  }
+}
+
 const CODE_REGEX = /^(?:verif(?:ier|ication|)?\s*:?\s*)?(\d{6})$/i;
 
 function normalizeWaPhone(from) {
@@ -223,9 +285,24 @@ router.post('/', async (req, res) => {
           } else if (msgType === 'location') {
             const loc = msg.location || {};
             msgEntry.content = `Localisation: ${loc.latitude}, ${loc.longitude}${loc.name ? ` (${loc.name})` : ''}`;
+          } else if (msgType === 'button') {
+            msgEntry.content = msg.button?.text || msg.button?.payload || '';
           }
 
           conv.messages.push(msgEntry);
+
+          // Bouton Quick Reply issu d'un template (ex: proposition RDV)
+          if (msgType === 'button') {
+            const payload = msg.button?.payload || '';
+            const rdvAccept = payload.startsWith('ACCEPT_RDV_');
+            const rdvRefuse = payload.startsWith('REFUSE_RDV_');
+            if (rdvAccept || rdvRefuse) {
+              const rdvId = payload.replace(/^(?:ACCEPT|REFUSE)_RDV_/, '');
+              await handleRdvQuickReply(from, rdvId, rdvAccept, conv);
+              continue;
+            }
+            // Autre bouton non reconnu : traiter comme texte vers le bot
+          }
 
           const incomingText = msgType === 'text' ? (msg.text?.body || '') : null;
 

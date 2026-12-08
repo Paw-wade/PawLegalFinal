@@ -405,10 +405,10 @@ Merci de traiter cette demande depuis l’espace d’administration.`,
         console.error('⚠️ Emails RDV (création) non bloquant:', mailErr);
       }
 
-      // Si un admin a créé un rendez-vous pour un client connecté : e-mail + notification in-app (→ push Web) + SMS +33 si numéro français
+      // Si un admin a créé un rendez-vous pour un client connecté : e-mail + notification in-app (-> push Web) + SMS +33 + WhatsApp template
       if (bookingByAdmin && userId && informClient) {
         try {
-          const client = await User.findById(userId).select('firstName lastName email phone');
+          const client = await User.findById(userId).select('firstName lastName email phone whatsappPhone');
           const name =
             `${client?.firstName || ''} ${client?.lastName || ''}`.trim() ||
             `${prenom || ''} ${nom || ''}`.trim() ||
@@ -457,11 +457,28 @@ L’équipe Ada Papers sera notifiée de votre choix.`,
           try {
             const formattedPhone = formatPhoneNumber(client?.phone || telephone || '');
             if (formattedPhone && formattedPhone.startsWith('+33')) {
-                const smsBody = `Ada Papers: proposition de RDV le ${dateLabelSms} à ${rendezVous.heure}. Acceptez ou refusez dans votre espace client.`;
+              const smsBody = `Ada Papers: proposition de RDV le ${dateLabelSms} a ${rendezVous.heure}. Acceptez ou refusez dans votre espace client.`;
               await sendSMS(formattedPhone, smsBody.slice(0, 480));
             }
           } catch (smsErr) {
-            console.error('⚠️ SMS création RDV (admin pour client) - non bloquant:', smsErr?.message || smsErr);
+            console.error('SMS creation RDV (admin pour client) - non bloquant:', smsErr?.message || smsErr);
+          }
+
+          // Notification WhatsApp template avec boutons Accepter / Refuser (hors fenetre 24h)
+          try {
+            const { sendWhatsAppTemplate } = require('../services/whatsappService');
+            const rawWaPhone = client?.whatsappPhone || client?.phone || telephone || '';
+            const waPhone = formatPhoneNumber(String(rawWaPhone));
+            if (waPhone && waPhone.startsWith('+')) {
+              await sendWhatsAppTemplate(
+                waPhone,
+                'proposition_rdv_client',
+                [name, dateLabelSms, rendezVous.heure],
+                [`ACCEPT_RDV_${rendezVous._id}`, `REFUSE_RDV_${rendezVous._id}`]
+              );
+            }
+          } catch (waErr) {
+            console.error('WhatsApp template proposition_rdv_client - non bloquant:', waErr?.message || waErr);
           }
         } catch (clientNotifErr) {
           console.error('⚠️ Notification / e-mail client RDV admin - non bloquant:', clientNotifErr);

@@ -300,6 +300,38 @@ router.post('/send', async (req, res) => {
   }
 });
 
+// POST /api/whatsapp-admin/send-template
+// Envoie un template Meta approuve vers un numero (message proactif Business Initiated)
+router.post('/send-template', async (req, res) => {
+  try {
+    const { phone, templateName, params } = req.body;
+    if (!phone || !templateName) {
+      return res.status(400).json({ success: false, message: 'phone et templateName requis' });
+    }
+    const { sendWhatsAppTemplate } = require('../services/whatsappService');
+    const WhatsappConversation = require('../models/WhatsappConversation');
+
+    await sendWhatsAppTemplate(phone, templateName, Array.isArray(params) ? params : []);
+
+    let conv = await WhatsappConversation.findOne({ phone });
+    if (!conv) {
+      conv = new WhatsappConversation({ phone, state: 'menu', lastActivity: new Date() });
+    }
+    conv.humanMode = true;
+    conv.lastActivity = new Date();
+    if (!conv.assignedTo) conv.assignedTo = req.user._id;
+    await conv.save();
+
+    const updatedConv = await WhatsappConversation.findOne({ phone })
+      .select('-messages')
+      .populate('assignedTo', 'prenom nom');
+    res.json({ success: true, conversation: updatedConv });
+  } catch (err) {
+    console.error('[WhatsApp Admin] Erreur send-template:', err.message);
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 // POST /api/whatsapp-admin/send-media
 // Upload un fichier vers Meta et l'envoie en message WhatsApp media
 router.post('/send-media', uploadMemory.single('file'), async (req, res) => {
