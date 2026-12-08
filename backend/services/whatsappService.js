@@ -1495,4 +1495,30 @@ async function notifierAdminsDocument(conv, docType, dossierNumero, docId) {
   }
 }
 
-module.exports = { sendMessage, sendMediaMessage, handleIncomingMessage, sendProactiveMessage, sendWhatsAppTemplate };
+/**
+ * Envoie une notification WhatsApp (template) en priorite, SMS en fallback.
+ * @param {object} opts
+ * @param {string} [opts.waPhone] - numero WhatsApp (whatsappPhone || phone)
+ * @param {string} opts.templateName - nom du template approuve Meta
+ * @param {string[]} [opts.waParams] - variables du template
+ * @param {Function} [opts.smsFallback] - async function() - envoie le SMS
+ * @returns {Promise<'whatsapp'|'sms'|'none'>}
+ */
+async function sendNotificationWhatsAppOrSMS({ waPhone, templateName, waParams = [], smsFallback }) {
+  if (waPhone) {
+    const formatted = waPhone.startsWith('+') ? waPhone : `+${waPhone}`;
+    try {
+      await sendWhatsAppTemplate(formatted, templateName, waParams);
+      return 'whatsapp';
+    } catch (waErr) {
+      console.warn(`[Notify] WA template "${templateName}" echoue, fallback SMS:`, waErr?.message);
+    }
+  }
+  if (typeof smsFallback === 'function') {
+    await smsFallback();
+    return 'sms';
+  }
+  return 'none';
+}
+
+module.exports = { sendMessage, sendMediaMessage, handleIncomingMessage, sendProactiveMessage, sendWhatsAppTemplate, sendNotificationWhatsAppOrSMS };

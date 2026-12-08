@@ -9,6 +9,7 @@ const User = require('../models/User');
 const Notification = require('../models/Notification');
 const { protect, authorize } = require('../middleware/auth');
 const { sendNotificationSMS } = require('../sendSMS');
+const { sendNotificationWhatsAppOrSMS } = require('../services/whatsappService');
 const { sendTransactionalEmail, escapeHtml } = require('../utils/emailNotifications');
 const { getPrimaryFrontendUrl } = require('../utils/frontendOrigins');
 
@@ -326,44 +327,48 @@ Déposez vos documents depuis votre espace client : ${getPrimaryFrontendUrl()}/c
         }
       }
 
-      // Envoyer un SMS si configuré et non explicitement ignoré
-      if (clientUser.phone && !skipSms) {
+      // Notification WhatsApp (template document_manquant_relance) ou SMS en fallback
+      if (!skipSms && (clientUser.whatsappPhone || clientUser.phone)) {
         try {
           const dossierRef = dossier.numero || dossier._id.toString();
-          const batchTotal = Math.max(
-            1,
-            Number.parseInt(String(batchDocumentCount), 10) || 1
-          );
-          const isMultiple = batchTotal > 1;
-          const bodyLine1 = isMultiple
-            ? `${batchTotal} documents vous sont demandés.`
-            : `Un document vous est demandé : ${documentTypeLabel}.`;
+          const batchTotal = Math.max(1, Number.parseInt(String(batchDocumentCount), 10) || 1);
+          const clientName = `${clientUser.firstName || ''} ${clientUser.lastName || ''}`.trim() || 'Client';
 
-          await sendNotificationSMS(
-            clientUser.phone,
-            'document_request',
-            {
-              dossierNumero: dossierRef,
-              documentType: documentTypeLabel,
-              documentsCount: String(batchTotal),
-              isMultiple: isMultiple ? '1' : '',
-              bodyLine1,
-              isUrgent: isUrgent || false,
-              isUrgentText: isUrgent ? '🔴 URGENT: ' : ''
+          const channel = await sendNotificationWhatsAppOrSMS({
+            waPhone: clientUser.whatsappPhone || clientUser.phone,
+            templateName: 'document_manquant_relance',
+            waParams: [clientName, dossierRef, documentTypeLabel],
+            smsFallback: async () => {
+              const isMultiple = batchTotal > 1;
+              const bodyLine1 = isMultiple
+                ? `${batchTotal} documents vous sont demandes.`
+                : `Un document vous est demande : ${documentTypeLabel}.`;
+              await sendNotificationSMS(
+                clientUser.phone,
+                'document_request',
+                {
+                  dossierNumero: dossierRef,
+                  documentType: documentTypeLabel,
+                  documentsCount: String(batchTotal),
+                  isMultiple: isMultiple ? '1' : '',
+                  bodyLine1,
+                  isUrgent: isUrgent || false,
+                  isUrgentText: isUrgent ? 'URGENT: ' : ''
+                },
+                {
+                  userId: requestedFrom.toString(),
+                  context: 'document_request',
+                  contextId: documentRequest._id.toString()
+                }
+              );
             },
-            {
-              userId: requestedFrom.toString(),
-              context: 'document_request',
-              contextId: documentRequest._id.toString()
-            }
-          );
-          console.log(`✅ SMS envoyé au client ${clientUser.email} pour la demande de document`);
-        } catch (smsError) {
-          console.error('⚠️ Erreur lors de l\'envoi du SMS:', smsError);
-          // Ne pas bloquer la création de la demande si le SMS échoue
+          });
+          console.log(`[DocRequest] Notification ${channel} envoyee a ${clientUser.email}`);
+        } catch (notifErr) {
+          console.error('Notification demande document - non bloquant:', notifErr?.message);
         }
       } else if (skipSms) {
-        console.log('ℹ️ SMS ignoré pour cette demande (skipSms=true)');
+        console.log('[DocRequest] Notification ignoree (skipSms=true)');
       }
 
       res.status(201).json({

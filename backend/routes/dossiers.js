@@ -13,6 +13,7 @@ const { sendTransactionalEmail, escapeHtml } = require('../utils/emailNotificati
 const { sendTemplatedTransactionalEmail } = require('../utils/emailTemplateMailer');
 const { getPrimaryFrontendUrl } = require('../utils/frontendOrigins');
 const { sendSMS, sendNotificationSMS, formatPhoneNumber } = require('../sendSMS');
+const { sendNotificationWhatsAppOrSMS } = require('../services/whatsappService');
 const { triggerAutomations } = require('../services/dossierAutomations');
 
 const router = express.Router();
@@ -3554,7 +3555,7 @@ router.post(
           ? null
           : Number(typeof amountRaw === 'string' ? amountRaw.replace(',', '.').trim() : amountRaw);
 
-      const user = await User.findById(userId).select('firstName lastName email phone role');
+      const user = await User.findById(userId).select('firstName lastName email phone whatsappPhone role');
       if (!user) {
         return res.status(404).json({ success: false, message: 'Utilisateur introuvable' });
       }
@@ -3642,33 +3643,35 @@ router.post(
         }
       }
 
-      let smsSent = false;
-      let smsSkipped = null;
-      const formattedPhone = formatPhoneNumber(user.phone || '');
-      if (!formattedPhone) {
-        smsSkipped = 'no_phone';
-      } else if (!formattedPhone.startsWith('+33')) {
-        smsSkipped = 'non_fr_phone';
-      } else {
+      let notifChannel = 'none';
+      const waPhoneUser = user.whatsappPhone || user.phone;
+      const formattedPhoneUser = formatPhoneNumber(waPhoneUser || '');
+      if (formattedPhoneUser) {
         try {
-          const smsText = `Ada Papers: ${title}. ${amount != null && amount > 0 ? `Montant ${amount.toFixed(2)} EUR. ` : ''}Motif: ${motif}. Consultez votre espace.`;
-          await sendSMS(formattedPhone, smsText);
-          smsSent = true;
-        } catch (smsErr) {
-          console.error('⚠️ SMS tarification utilisateur:', smsErr);
-          smsSkipped = smsErr?.message || 'sms_error';
+          const prenomUser = user.firstName || userDisplay;
+          const montantStr = amount != null && Number.isFinite(amount) && amount > 0 ? amount.toFixed(2) : '0';
+          notifChannel = await sendNotificationWhatsAppOrSMS({
+            waPhone: formattedPhoneUser,
+            templateName: 'demande_paiement',
+            waParams: [prenomUser, montantStr, motif.slice(0, 100)],
+            smsFallback: formattedPhoneUser.startsWith('+33') ? async () => {
+              const smsText = `Ada Papers: ${title}. ${amount != null && amount > 0 ? `Montant ${amount.toFixed(2)} EUR. ` : ''}Motif: ${motif}. Consultez votre espace.`;
+              await sendSMS(formattedPhoneUser, smsText);
+            } : undefined,
+          });
+        } catch (notifErr) {
+          console.error('Notification tarification user - non bloquant:', notifErr?.message);
         }
       }
 
       return res.json({
         success: true,
-        message: `Notification envoyée à ${userDisplay}.`,
+        message: `Notification envoyee a ${userDisplay}.`,
         inAppSent: true,
         pushSent: true,
         emailSent,
         emailSkipped: emailSent ? null : emailSkipped,
-        smsSent,
-        smsSkipped: smsSent ? null : smsSkipped,
+        notifChannel,
       });
     } catch (error) {
       console.error('Erreur tarification-notify-user:', error);
@@ -3784,21 +3787,22 @@ ${amountHtml}
         emailSkipped = mailErr?.message || 'email_error';
       }
 
-      let smsSent = false;
-      let smsSkipped = null;
-      const formattedPhone = formatPhoneNumber(guestPhone || '');
-      if (!formattedPhone) {
-        smsSkipped = 'no_phone';
-      } else if (!formattedPhone.startsWith('+33')) {
-        smsSkipped = 'non_fr_phone';
-      } else {
+      let guestNotifChannel = 'none';
+      const formattedGuestPhone = formatPhoneNumber(guestPhone || '');
+      if (formattedGuestPhone) {
         try {
-          const smsText = `Ada Papers - Paiement requis${amount ? ` ${amount.toFixed(2)}EUR` : ''}. Motif: ${motif.slice(0, 60)}. WERO: +33768033358 / Virement: FR76...247. Ref: ${motif.slice(0, 30)}`;
-          await sendSMS(formattedPhone, smsText);
-          smsSent = true;
-        } catch (smsErr) {
-          console.error('[tarification-guest] SMS error:', smsErr);
-          smsSkipped = smsErr?.message || 'sms_error';
+          const montantGuestStr = amount != null && Number.isFinite(amount) && amount > 0 ? amount.toFixed(2) : '0';
+          guestNotifChannel = await sendNotificationWhatsAppOrSMS({
+            waPhone: formattedGuestPhone,
+            templateName: 'paiement_guest',
+            waParams: [guestNom, montantGuestStr, motif.slice(0, 100)],
+            smsFallback: formattedGuestPhone.startsWith('+33') ? async () => {
+              const smsText = `Ada Papers - Paiement requis${amount ? ` ${amount.toFixed(2)}EUR` : ''}. Motif: ${motif.slice(0, 60)}. WERO: +33768033358 / Virement: FR76...247. Ref: ${motif.slice(0, 30)}`;
+              await sendSMS(formattedGuestPhone, smsText);
+            } : undefined,
+          });
+        } catch (notifErr) {
+          console.error('[tarification-guest] Notification - non bloquant:', notifErr?.message);
         }
       }
 
@@ -3808,8 +3812,7 @@ ${amountHtml}
         requestId: requestDoc._id,
         emailSent,
         emailSkipped: emailSent ? null : emailSkipped,
-        smsSent,
-        smsSkipped: smsSent ? null : smsSkipped,
+        notifChannel: guestNotifChannel,
       });
     } catch (error) {
       console.error('[tarification-guest] Erreur:', error);

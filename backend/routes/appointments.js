@@ -7,6 +7,7 @@ const { protect, authorize } = require('../middleware/auth');
 const { sendTransactionalEmail, escapeHtml } = require('../utils/emailNotifications');
 const { getPrimaryFrontendUrl } = require('../utils/frontendOrigins');
 const { sendSMS, formatPhoneNumber } = require('../sendSMS');
+const { sendNotificationWhatsAppOrSMS } = require('../services/whatsappService');
 const {
   syncAppointmentGoogleCalendar,
   removeGoogleCalendarEventIfAny,
@@ -363,16 +364,24 @@ Notre équipe va examiner votre demande et vous adressera une confirmation, ou u
 
 Accès à votre espace : ${getPrimaryFrontendUrl()}`,
           });
-          // Créneau administrateur pour un contact sans compte : SMS +33 uniquement (pas de push sans userId).
+          // RDV admin pour contact sans compte : WhatsApp template rdv_demande_recue, SMS +33 en fallback
           if (requestingAdmin && telephone && String(telephone).trim() && String(telephone).trim() !== '-') {
             try {
               const formattedPhone = formatPhoneNumber(telephone);
-              if (formattedPhone && formattedPhone.startsWith('+33')) {
-                const smsBody = `Ada Papers: demande de RDV enregistrée (${dateLabelReq} à ${heure}). Vous recevrez une confirmation par e-mail. ${getPrimaryFrontendUrl()}`;
-                await sendSMS(formattedPhone, smsBody.slice(0, 480));
+              if (formattedPhone && formattedPhone.startsWith('+')) {
+                const prenomContact = (nom || '').split(' ')[0] || 'Client';
+                await sendNotificationWhatsAppOrSMS({
+                  waPhone: formattedPhone,
+                  templateName: 'rdv_demande_recue',
+                  waParams: [prenomContact, dateLabelReq, heure],
+                  smsFallback: formattedPhone.startsWith('+33') ? async () => {
+                    const smsBody = `Ada Papers: demande de RDV enregistree (${dateLabelReq} a ${heure}). Vous recevrez une confirmation par e-mail. ${getPrimaryFrontendUrl()}`;
+                    await sendSMS(formattedPhone, smsBody.slice(0, 480));
+                  } : undefined,
+                });
               }
-            } catch (smsManErr) {
-              console.error('⚠️ SMS RDV création admin (sans compte client) - non bloquant:', smsManErr?.message || smsManErr);
+            } catch (notifManErr) {
+              console.error('Notification RDV admin (sans compte) - non bloquant:', notifManErr?.message || notifManErr);
             }
           }
         }
