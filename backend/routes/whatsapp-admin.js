@@ -80,6 +80,57 @@ router.get('/media/:mediaId', async (req, res) => {
   }
 });
 
+// GET /api/whatsapp-admin/media/:mediaId/proxy
+// Proxy le contenu media depuis R2 ou WhatsApp - evite CORS navigateur sur URL presignee
+router.get('/media/:mediaId/proxy', async (req, res) => {
+  try {
+    const { mediaId } = req.params;
+    const { convId, filename, mimeType } = req.query;
+    const safeName = (filename || `media_${mediaId}`).replace(/[^\w.\-]/g, '_');
+
+    let buffer = null;
+    let resolvedMime = mimeType || 'application/octet-stream';
+
+    if (convId) {
+      const conv = await WhatsappConversation.findById(convId).select('messages').lean();
+      const msg = conv?.messages?.find((m) => m.mediaId === mediaId);
+      if (msg?.mediaUri) {
+        const presigned = await getS3PresignedUrl(msg.mediaUri, { expiresIn: 300, inline: false });
+        if (presigned) {
+          const r = await fetch(presigned);
+          if (r.ok) {
+            resolvedMime = mimeType || r.headers.get('content-type') || 'application/octet-stream';
+            buffer = Buffer.from(await r.arrayBuffer());
+          }
+        }
+      }
+    }
+
+    if (!buffer) {
+      const token = process.env.WHATSAPP_TOKEN;
+      if (!token) return res.status(500).json({ success: false, message: 'WHATSAPP_TOKEN non configure' });
+      const metaRes = await fetch(`https://graph.facebook.com/v18.0/${mediaId}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!metaRes.ok) return res.status(502).json({ success: false, message: 'Erreur API WhatsApp' });
+      const meta = await metaRes.json();
+      if (!meta.url) return res.status(502).json({ success: false, message: 'URL media introuvable' });
+      resolvedMime = mimeType || meta.mime_type || 'application/octet-stream';
+      const fileRes = await fetch(meta.url, { headers: { Authorization: `Bearer ${token}` } });
+      if (!fileRes.ok) return res.status(502).json({ success: false, message: 'Echec du telechargement' });
+      buffer = Buffer.from(await fileRes.arrayBuffer());
+    }
+
+    res.setHeader('Content-Type', resolvedMime);
+    res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+    res.setHeader('Content-Length', buffer.length);
+    res.send(buffer);
+  } catch (err) {
+    console.error('[WhatsApp Media Proxy] Erreur:', err.message);
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 // GET /api/whatsapp-admin/advisors
 // Liste les conseillers (admin/superadmin) disponibles pour assignation
 router.get('/advisors', async (req, res) => {

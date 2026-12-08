@@ -2256,7 +2256,8 @@ export default function AdminWhatsAppPage() {
                                       };
                                       const handleDownload = async () => {
                                         try {
-                                          const resp = await fetch(cachedUrl);
+                                          const proxyUrl = `${process.env.NEXT_PUBLIC_API_URL}/api/whatsapp-admin/media/${msg.mediaId}/proxy?convId=${selectedConv._id}&filename=${encodeURIComponent(msg.filename || 'photo.jpg')}&mimeType=${encodeURIComponent(msg.mimeType || 'image/jpeg')}`;
+                                          const resp = await fetch(proxyUrl, { credentials: 'include' });
                                           const blob = await resp.blob();
                                           const blobUrl = URL.createObjectURL(blob);
                                           const a = document.createElement('a');
@@ -2307,16 +2308,17 @@ export default function AdminWhatsAppPage() {
                               {msg.mediaId && (() => {
                                 const fetchAndOpen = async (preview: boolean) => {
                                   try {
-                                    const r = await whatsappAdminAPI.getMedia(msg.mediaId, {
-                                      convId: selectedConv._id,
-                                      filename: msg.filename || undefined,
-                                      mimeType: msg.mimeType || undefined,
-                                    });
-                                    if (!r.data?.url) return;
                                     if (preview) {
+                                      const r = await whatsappAdminAPI.getMedia(msg.mediaId, {
+                                        convId: selectedConv._id,
+                                        filename: msg.filename || undefined,
+                                        mimeType: msg.mimeType || undefined,
+                                      });
+                                      if (!r.data?.url) return;
                                       setPreviewMedia({ url: r.data.url, filename: msg.filename || 'document', mimeType: msg.mimeType || '' });
                                     } else {
-                                      const resp = await fetch(r.data.url);
+                                      const proxyUrl = `${process.env.NEXT_PUBLIC_API_URL}/api/whatsapp-admin/media/${msg.mediaId}/proxy?convId=${selectedConv._id}&filename=${encodeURIComponent(msg.filename || 'document')}&mimeType=${encodeURIComponent(msg.mimeType || '')}`;
+                                      const resp = await fetch(proxyUrl, { credentials: 'include' });
                                       const blob = await resp.blob();
                                       const blobUrl = URL.createObjectURL(blob);
                                       const a = document.createElement('a');
