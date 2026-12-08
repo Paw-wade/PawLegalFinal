@@ -7,7 +7,7 @@ function legifranceBaseUrl() {
   return String(BASE || '').replace(/\/+$/, '');
 }
 
-/** Message d’aide si Légifrance renvoie 401 (corps souvent vide `{}`). */
+/** Message d'aide si Légifrance renvoie 401 (corps souvent vide `{}`). */
 function legifranceUnauthorizedHint() {
   const base = String(BASE || '');
   const sandbox = /sandbox/i.test(base);
@@ -15,15 +15,15 @@ function legifranceUnauthorizedHint() {
     ? 'PISTE_TOKEN_URL doit être https://sandbox-oauth.piste.gouv.fr/api/oauth/token avec LEGIFRANCE_API_URL sandbox.'
     : 'PISTE_TOKEN_URL doit être https://oauth.piste.gouv.fr/api/oauth/token avec LEGIFRANCE_API_URL production.';
   return (
-    'Légifrance a refusé l’accès (401). Contrôlez sur piste.gouv.fr : l’application est abonnée et validée pour l’API Légifrance ; ' +
+    "Legifrance a refuse l'acces (401). Controlez sur piste.gouv.fr : l'application est abonnee et validee pour l'API Legifrance ; " +
     oauthHint +
-    ' PISTE_CLIENT_ID / SECRET sans espace en trop ; clés issues du bon espace (sandbox vs production).'
+    " PISTE_CLIENT_ID / SECRET sans espace en trop ; cles issues du bon espace (sandbox vs production)."
   );
 }
 
 /**
  * Appel API Légifrance avec jeton PISTE ; en cas de 401, invalide le cache et retente une fois
- * (jeton révoqué / décalage d’horloge). Si 401 persiste, erreur avec code LEGIFRANCE_UNAUTHORIZED.
+ * (jeton révoqué / décalage d'horloge). Si 401 persiste, erreur avec code LEGIFRANCE_UNAUTHORIZED.
  */
 async function legifrancePostJson(path, jsonBody) {
   const base = legifranceBaseUrl();
@@ -75,16 +75,13 @@ function hasSearchResults(payload) {
 }
 
 function buildSearchBody(query, fond, pageSize) {
-  // Même forme que l’API documentée / clients officiels : pagination au niveau racine (pas dans `recherche`).
   return {
+    fond,
     recherche: {
       champs: [{ typeChamp: 'ALL', criteres: [{ typeRecherche: 'EXACTE', valeur: query }] }],
-      sort: 'PERTINENCE',
-      typePagination: 'DEFAUT',
+      pageNumber: 1,
+      pageSize,
     },
-    fond,
-    pageNumber: 1,
-    pageSize,
   };
 }
 
@@ -123,7 +120,7 @@ async function rechercher(query, fond = 'CODE_DATE') {
 }
 
 /**
- * Recherche Légifrance sans lever d’erreur si aucun résultat structuré (pour citations croisées).
+ * Recherche Légifrance sans lever d'erreur si aucun résultat structuré (pour citations croisées).
  */
 async function rechercherOptional(query, fond = 'CODE_DATE', pageSize = 25) {
   if (!BASE) return null;
@@ -346,8 +343,8 @@ async function enrichLegiartiIdsWithTitles(ids, maxResolve) {
 }
 
 /**
- * Aperçu article + références sortantes (ids dans la réponse API) + piste d’« autres articles »
- * via recherche sur l’id LEGIARTI (non exhaustif, dépend des fonds PISTE).
+ * Aperçu article + références sortantes (ids dans la réponse API) + piste d'« autres articles »
+ * via recherche sur l'id LEGIARTI (non exhaustif, dépend des fonds PISTE).
  */
 async function getArticlePreviewEnriched(id, titleFallback = '') {
   const selfId = normalizeLegiartiId(id);

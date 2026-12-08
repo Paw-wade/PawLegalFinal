@@ -258,6 +258,11 @@ export default function AdminWhatsAppPage() {
   const [saveToDossierCategorie, setSaveToDossierCategorie] = useState('autre');
   const [saveToDossierDossierId, setSaveToDossierDossierId] = useState('');
   const [isSavingToDossier, setIsSavingToDossier] = useState(false);
+  const [attachmentSelection, setAttachmentSelection] = useState<Set<string>>(new Set());
+  const [batchSaveMode, setBatchSaveMode] = useState(false);
+  const [batchSaveDossierId, setBatchSaveDossierId] = useState('');
+  const [batchSaveCategorie, setBatchSaveCategorie] = useState('autre');
+  const [isBatchSaving, setIsBatchSaving] = useState(false);
 
   // Actions rapides
   const [showQuickActions, setShowQuickActions] = useState(false);
@@ -476,6 +481,8 @@ export default function AdminWhatsAppPage() {
       setSelectedConv(res.data.conversation);
       setClientDossiers(res.data.clientDossiers || []);
       setShowAttachmentsPanel(false);
+      setAttachmentSelection(new Set());
+      setBatchSaveMode(false);
       setShowDossierPanel(false);
       setDossierPanelData(null);
       setIsRenamingContact(false);
@@ -1643,21 +1650,119 @@ export default function AdminWhatsAppPage() {
             mediaMessages.forEach((m: any) => { const t = m.type in groups ? m.type : 'document'; groups[t].push(m); });
             const groupColors: Record<string, string> = { image: '#3b82f6', document: '#8b5cf6', audio: '#10b981', video: '#f59e0b' };
             const groupLabels: Record<string, string> = { image: 'Images', document: 'Documents', audio: 'Audios', video: 'Videos' };
+            const allIds = mediaMessages.map((m: any) => m._id || m.mediaId || '').filter(Boolean);
+            const selCount = attachmentSelection.size;
+            const allSelected = allIds.length > 0 && allIds.every((id: string) => attachmentSelection.has(id));
+
+            async function openAttachment(m: any) {
+              try {
+                let url = m.mediaId ? mediaUrlCache[m.mediaId] : null;
+                if (!url && m.mediaUri) url = m.mediaUri;
+                if (!url && m.mediaId) {
+                  const r = await whatsappAdminAPI.getMedia(m.mediaId, { convId: selectedConv._id, filename: m.filename || undefined, mimeType: m.mimeType || undefined });
+                  url = r.data?.url;
+                  if (url && m.mediaId) setMediaUrlCache((prev: any) => ({ ...prev, [m.mediaId]: url }));
+                }
+                if (url) window.open(url, '_blank');
+              } catch { setToast({ message: 'Impossible d\'ouvrir le fichier', type: 'error' }); }
+            }
+
+            async function downloadSelected() {
+              const sel = mediaMessages.filter((m: any) => attachmentSelection.has(m._id || m.mediaId || ''));
+              for (const m of sel) await openAttachment(m);
+            }
+
+            async function handleBatchSaveToDossier() {
+              if (!batchSaveDossierId || !selectedConv) return;
+              setIsBatchSaving(true);
+              const sel = mediaMessages.filter((m: any) => attachmentSelection.has(m._id || m.mediaId || ''));
+              let ok = 0;
+              for (const m of sel) {
+                try {
+                  const payload: any = {
+                    dossierId: batchSaveDossierId,
+                    nom: m.filename || (m.type === 'image' ? 'photo.jpg' : m.type === 'audio' ? 'audio.ogg' : 'document'),
+                    categorie: batchSaveCategorie,
+                    mimeType: m.mimeType || undefined,
+                    filename: m.filename || undefined,
+                  };
+                  if (m.mediaUri) payload.mediaUri = m.mediaUri;
+                  else if (m.mediaId) payload.mediaId = m.mediaId;
+                  await whatsappAdminAPI.saveToDossier(selectedConv._id, payload);
+                  ok++;
+                } catch {}
+              }
+              setIsBatchSaving(false);
+              setBatchSaveMode(false);
+              setAttachmentSelection(new Set());
+              setToast({ message: `${ok} fichier(s) enregistre(s) dans le dossier`, type: ok > 0 ? 'success' : 'error' });
+            }
+
             return (
                 <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', background: 'var(--background, #ffffff)' }}>
                   {/* Header */}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.75rem 1rem', borderBottom: '1px solid #e5e7eb', background: '#f9fafb', flexShrink: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.65rem 1rem', borderBottom: '1px solid #e5e7eb', background: '#f9fafb', flexShrink: 0 }}>
                     <Paperclip style={{ width: '1rem', height: '1rem', color: '#e96d2b' }} />
                     <span style={{ flex: 1, fontSize: '0.875rem', fontWeight: 600, color: '#111827' }}>
                       Pieces jointes ({mediaMessages.length})
                     </span>
+                    {mediaMessages.length > 0 && (
+                      <button
+                        onClick={() => {
+                          if (allSelected) setAttachmentSelection(new Set());
+                          else setAttachmentSelection(new Set(allIds));
+                        }}
+                        style={{ background: 'none', border: '1px solid #d1d5db', cursor: 'pointer', padding: '0.2rem 0.5rem', borderRadius: '0.25rem', fontSize: '0.7rem', color: '#6b7280', display: 'flex', alignItems: 'center', gap: '0.25rem' }}
+                      >
+                        {allSelected ? 'Deselectionner' : 'Tout selectionner'}
+                      </button>
+                    )}
                     <button
-                      onClick={() => setShowAttachmentsPanel(false)}
+                      onClick={() => { setShowAttachmentsPanel(false); setAttachmentSelection(new Set()); }}
                       style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '0.25rem', display: 'flex', borderRadius: '0.25rem', color: '#6b7280' }}
                     >
                       <X style={{ width: '1rem', height: '1rem' }} />
                     </button>
                   </div>
+
+                  {/* Barre d'actions selection */}
+                  {selCount > 0 && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.5rem 0.75rem', borderBottom: '1px solid #e5e7eb', background: '#fff7ed', flexShrink: 0 }}>
+                      <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#92400e', flex: 1 }}>
+                        {selCount} selectionne{selCount > 1 ? 's' : ''}
+                      </span>
+                      <button
+                        onClick={downloadSelected}
+                        style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', padding: '0.3rem 0.6rem', borderRadius: '0.375rem', fontSize: '0.72rem', fontWeight: 500, border: '1px solid #d97706', color: '#d97706', background: '#fffbeb', cursor: 'pointer' }}
+                        title="Ouvrir les fichiers selectionnes"
+                      >
+                        <Download style={{ width: '0.7rem', height: '0.7rem' }} />
+                        Telecharger
+                      </button>
+                      <button
+                        onClick={() => {
+                          const firstDossier = selectedConv?.dossierIds?.[0];
+                          const linkedId = firstDossier?._id || firstDossier || '';
+                          setBatchSaveDossierId(typeof linkedId === 'string' ? linkedId : '');
+                          setBatchSaveCategorie('autre');
+                          setBatchSaveMode(true);
+                        }}
+                        style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', padding: '0.3rem 0.6rem', borderRadius: '0.375rem', fontSize: '0.72rem', fontWeight: 500, border: '1px solid #e96d2b', color: '#e96d2b', background: '#fff3ed', cursor: 'pointer' }}
+                        title="Enregistrer dans le dossier"
+                      >
+                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+                        Dossier
+                      </button>
+                      <button
+                        onClick={() => setAttachmentSelection(new Set())}
+                        style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '0.2rem', color: '#9ca3af', display: 'flex' }}
+                        title="Annuler la selection"
+                      >
+                        <X style={{ width: '0.8rem', height: '0.8rem' }} />
+                      </button>
+                    </div>
+                  )}
+
                   {/* Contenu */}
                   <div style={{ flex: 1, overflowY: 'auto', padding: '0.75rem' }}>
                     {mediaMessages.length === 0 ? (
@@ -1670,58 +1775,102 @@ export default function AdminWhatsAppPage() {
                         if (!items.length) return null;
                         const color = groupColors[type];
                         const label = groupLabels[type];
+                        const groupIds = (items as any[]).map((m: any) => m._id || m.mediaId || '').filter(Boolean);
+                        const groupAllSelected = groupIds.length > 0 && groupIds.every((id: string) => attachmentSelection.has(id));
                         return (
                           <div key={type} style={{ marginBottom: '1.25rem' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '0.5rem' }}>
                               <MediaIcon type={type} />
-                              <span style={{ fontSize: '0.75rem', fontWeight: 700, color, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                              <span style={{ fontSize: '0.75rem', fontWeight: 700, color, textTransform: 'uppercase', letterSpacing: '0.05em', flex: 1 }}>
                                 {label} ({items.length})
                               </span>
+                              <button
+                                onClick={() => {
+                                  setAttachmentSelection(prev => {
+                                    const next = new Set(prev);
+                                    if (groupAllSelected) groupIds.forEach((id: string) => next.delete(id));
+                                    else groupIds.forEach((id: string) => next.add(id));
+                                    return next;
+                                  });
+                                }}
+                                style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: '0.65rem', color: groupAllSelected ? color : '#9ca3af', padding: '0.1rem 0.3rem' }}
+                              >
+                                {groupAllSelected ? 'Deselectionnner' : 'Tout'}
+                              </button>
                             </div>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-                              {items.map((m: any, i: number) => {
+                              {(items as any[]).map((m: any, i: number) => {
                                 const cachedUrl = m.mediaId ? mediaUrlCache[m.mediaId] : null;
                                 const isOut = m.direction === 'outbound';
+                                const itemId = m._id || m.mediaId || '';
+                                const isSelected = itemId ? attachmentSelection.has(itemId) : false;
+                                function scrollToMessage() {
+                                  if (!m._id) return;
+                                  setShowAttachmentsPanel(false);
+                                  setTimeout(() => {
+                                    const el = document.getElementById(`msg-${m._id}`);
+                                    if (!el) return;
+                                    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                    el.style.background = 'rgba(233,109,43,0.15)';
+                                    el.style.borderRadius = '0.5rem';
+                                    el.style.transition = 'background 0.5s';
+                                    setTimeout(() => { el.style.background = ''; el.style.transition = 'background 1s'; }, 1800);
+                                  }, 100);
+                                }
                                 return (
-                                  <div key={i} style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', padding: '0.5rem 0.65rem', borderRadius: '0.5rem', background: '#f9fafb', border: '1px solid #e5e7eb' }}>
-                                    {type === 'image' && cachedUrl ? (
-                                      <img src={cachedUrl} alt={m.filename || 'image'} style={{ width: '2.5rem', height: '2.5rem', objectFit: 'cover', borderRadius: '0.25rem', flexShrink: 0 }} />
-                                    ) : (
-                                      <div style={{ width: '2.5rem', height: '2.5rem', borderRadius: '0.375rem', background: `${color}18`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                                        <MediaIcon type={type} />
-                                      </div>
-                                    )}
-                                    <div style={{ flex: 1, minWidth: 0 }}>
+                                  <div
+                                    key={i}
+                                    style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', padding: '0.5rem 0.65rem', borderRadius: '0.5rem', background: isSelected ? `${color}12` : '#f9fafb', border: `1px solid ${isSelected ? color : '#e5e7eb'}`, transition: 'background 0.1s, border-color 0.1s' }}
+                                  >
+                                    {/* Checkbox */}
+                                    <div
+                                      onClick={() => {
+                                        if (!itemId) return;
+                                        setAttachmentSelection(prev => {
+                                          const next = new Set(prev);
+                                          if (next.has(itemId)) next.delete(itemId);
+                                          else next.add(itemId);
+                                          return next;
+                                        });
+                                      }}
+                                      style={{ width: '1rem', height: '1rem', borderRadius: '0.25rem', border: `2px solid ${isSelected ? color : '#d1d5db'}`, background: isSelected ? color : 'transparent', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                                    >
+                                      {isSelected && <svg width="8" height="8" viewBox="0 0 12 12" fill="none" stroke="#fff" strokeWidth="2.5"><polyline points="2,6 5,9 10,3"/></svg>}
+                                    </div>
+                                    {/* Miniature cliquable pour localiser */}
+                                    <div onClick={scrollToMessage} style={{ cursor: 'pointer', flexShrink: 0 }} title="Voir dans la conversation">
+                                      {type === 'image' && cachedUrl ? (
+                                        <img src={cachedUrl} alt={m.filename || 'image'} style={{ width: '2.5rem', height: '2.5rem', objectFit: 'cover', borderRadius: '0.25rem' }} />
+                                      ) : (
+                                        <div style={{ width: '2.5rem', height: '2.5rem', borderRadius: '0.375rem', background: `${color}18`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                          <MediaIcon type={type} />
+                                        </div>
+                                      )}
+                                    </div>
+                                    {/* Nom + date cliquables pour localiser */}
+                                    <div onClick={scrollToMessage} style={{ flex: 1, minWidth: 0, cursor: 'pointer' }} title="Voir dans la conversation">
                                       <div style={{ fontSize: '0.78rem', fontWeight: 500, color: '#111827', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                         {m.filename || m.content || `${label.slice(0, -1)} sans nom`}
                                       </div>
-                                      <div style={{ fontSize: '0.68rem', color: '#9ca3af', marginTop: '0.1rem' }}>
+                                      <div style={{ fontSize: '0.68rem', color: '#9ca3af', marginTop: '0.1rem', display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
                                         {isOut ? 'Vous' : getConvName(selectedConv) || formatPhone(selectedConv.phone)}
                                         {' · '}
                                         {new Date(m.timestamp).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })}
                                         {' '}
                                         {new Date(m.timestamp).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
+                                        <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ opacity: 0.4, marginLeft: '0.1rem' }}><path d="M5 12h14M12 5l7 7-7 7"/></svg>
                                       </div>
                                     </div>
                                     <button
-                                      onClick={async () => {
-                                        try {
-                                          let url = cachedUrl;
-                                          if (!url) {
-                                            const r = await whatsappAdminAPI.getMedia(m.mediaId, { convId: selectedConv._id, filename: m.filename || undefined, mimeType: m.mimeType || undefined });
-                                            url = r.data?.url;
-                                            if (url && m.mediaId) setMediaUrlCache((prev: any) => ({ ...prev, [m.mediaId]: url }));
-                                          }
-                                          if (url) window.open(url, '_blank');
-                                        } catch {
-                                          setToast({ message: 'Impossible de telecharger le fichier', type: 'error' });
-                                        }
+                                      onClick={async (e) => {
+                                        e.stopPropagation();
+                                        await openAttachment(m);
                                       }}
-                                      title="Telecharger"
+                                      title="Ouvrir le fichier"
                                       style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: '0.3rem', padding: '0.3rem 0.6rem', borderRadius: '0.375rem', fontSize: '0.72rem', fontWeight: 500, border: `1px solid ${color}`, color, background: `${color}10`, cursor: 'pointer' }}
                                     >
                                       <Download style={{ width: '0.7rem', height: '0.7rem' }} />
-                                      {cachedUrl || m.mediaUri ? 'Ouvrir' : 'Telecharger'}
+                                      Ouvrir
                                     </button>
                                   </div>
                                 );
@@ -1732,6 +1881,70 @@ export default function AdminWhatsAppPage() {
                       })
                     )}
                   </div>
+
+                  {/* Modal batch save to dossier */}
+                  {batchSaveMode && (
+                    <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 50, padding: '1rem' }}>
+                      <div style={{ background: '#fff', borderRadius: '0.75rem', boxShadow: '0 20px 60px rgba(0,0,0,0.2)', width: '100%', maxWidth: '20rem', padding: '1.5rem' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem' }}>
+                          <h3 style={{ fontSize: '0.95rem', fontWeight: 600, color: '#111827', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#e96d2b" strokeWidth="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+                            Enregistrer {selCount} fichier{selCount > 1 ? 's' : ''} dans le dossier
+                          </h3>
+                          <button onClick={() => setBatchSaveMode(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#6b7280' }}>
+                            <X style={{ width: '1rem', height: '1rem' }} />
+                          </button>
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                          <div>
+                            <label style={{ fontSize: '0.8rem', fontWeight: 500, color: '#374151', display: 'block', marginBottom: '0.3rem' }}>Categorie</label>
+                            <select
+                              value={batchSaveCategorie}
+                              onChange={(e) => setBatchSaveCategorie(e.target.value)}
+                              style={{ width: '100%', padding: '0.4rem 0.6rem', fontSize: '0.82rem', border: '1px solid #d1d5db', borderRadius: '0.375rem', color: '#111827', background: '#fff' }}
+                            >
+                              <option value="identite">Identite</option>
+                              <option value="titre_sejour">Titre de sejour</option>
+                              <option value="contrat">Contrat</option>
+                              <option value="facture">Facture</option>
+                              <option value="autre">Autre</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label style={{ fontSize: '0.8rem', fontWeight: 500, color: '#374151', display: 'block', marginBottom: '0.3rem' }}>Dossier</label>
+                            {clientDossiers.length > 0 ? (
+                              <select
+                                value={batchSaveDossierId}
+                                onChange={(e) => setBatchSaveDossierId(e.target.value)}
+                                style={{ width: '100%', padding: '0.4rem 0.6rem', fontSize: '0.82rem', border: '1px solid #d1d5db', borderRadius: '0.375rem', color: '#111827', background: '#fff' }}
+                              >
+                                <option value="">-- Choisir un dossier --</option>
+                                {clientDossiers.map((d: any) => (
+                                  <option key={d._id} value={d._id}>
+                                    {d.numero || d._id.slice(-6)} {d.titre ? `- ${d.titre}` : ''} {d.categorie ? `(${d.categorie})` : ''}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <p style={{ fontSize: '0.78rem', color: '#6b7280', fontStyle: 'italic' }}>Aucun dossier lie a cette conversation.</p>
+                            )}
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1.25rem' }}>
+                          <button onClick={() => setBatchSaveMode(false)} style={{ padding: '0.4rem 0.9rem', fontSize: '0.8rem', border: '1px solid #d1d5db', borderRadius: '0.375rem', background: '#fff', color: '#374151', cursor: 'pointer' }}>
+                            Annuler
+                          </button>
+                          <button
+                            onClick={handleBatchSaveToDossier}
+                            disabled={isBatchSaving || !batchSaveDossierId}
+                            style={{ padding: '0.4rem 0.9rem', fontSize: '0.8rem', borderRadius: '0.375rem', background: isBatchSaving || !batchSaveDossierId ? '#f9a874' : '#e96d2b', color: '#fff', border: 'none', cursor: isBatchSaving || !batchSaveDossierId ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', gap: '0.3rem' }}
+                          >
+                            {isBatchSaving ? 'Enregistrement...' : `Enregistrer ${selCount} fichier${selCount > 1 ? 's' : ''}`}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
             );
           })()}
@@ -1937,6 +2150,7 @@ export default function AdminWhatsAppPage() {
                   return (
                     <div
                       key={msg._id || i}
+                      id={msg._id ? `msg-${msg._id}` : undefined}
                       className={`flex group ${isNote ? 'justify-center' : isOut ? 'justify-end' : 'justify-start'}`}
                     >
                       <div className={`relative ${isNote ? 'max-w-[85%]' : 'max-w-[75%]'}`}>
